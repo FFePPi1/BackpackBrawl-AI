@@ -1,6 +1,8 @@
 package ru.backpackbrawl.ai
 
 import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -102,6 +104,21 @@ class MainActivity : Activity() {
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
+        }
+        if (intent?.getBooleanExtra("stop_autoplay", false) == true) autoPlay.stop("Автоигра остановлена из уведомления.")
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            if (intent.getBooleanExtra("stop_autoplay", false)) {
+                autoPlay.stop("Автоигра остановлена из уведомления.")
+                intent.removeExtra("stop_autoplay")
+            }
+        }
     }
 
     override fun onDestroy() {

@@ -92,6 +92,18 @@ class AutoPlayController(
             return
         }
 
+        val templateLevels = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+            .getString("rat_template_levels", "").orEmpty()
+        if (templateLevels.isBlank()) {
+            val firstRat = board.firstOrNull { it.kind == CellKind.OCCUPIED && it.features.size == 40 }
+            if (firstRat != null && BoardRecognizer.saveCurrentCellTemplate(appContext, firstRat.index, 0)) {
+                stableFingerprint = emptyList()
+                stableFrames = 0
+                onStatus("Первый образец принят за уровень 0. Дальше новые уровни будут обучаться по факту слияний.")
+                return
+            }
+        }
+
         val decoded = decode(board)
         if (decoded == null) {
             val unknownCells = board.filter { it.kind == CellKind.UNKNOWN }.map { it.index + 1 }

@@ -31,6 +31,7 @@ class AutoPlayController(
     private var movesMade = 0
     private var lastProcessedFrameId = -1L
     private var foregroundDeadline = 0L
+    private var targetGamePackage: String? = null
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -57,6 +58,7 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
             return
         }
+        targetGamePackage = selectedGamePackage
         val initialSnapshot = BoardRecognizer.latestSnapshot
         if (initialSnapshot == null || System.currentTimeMillis() - initialSnapshot.capturedAtMs > FRAME_STALE_MS) {
             publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
@@ -82,6 +84,7 @@ class AutoPlayController(
         handler.removeCallbacks(tickTask)
         waitingForMove = false
         expectedBoardAfterMove = null
+        targetGamePackage = null
         hideRunningNotification()
         publishStatus(message)
     }
@@ -137,9 +140,8 @@ class AutoPlayController(
             return
         }
         val foreground = GameAccessibilityService.foregroundPackageName
-        val selectedGamePackage = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-            .getString("game_package", null)
-        if (selectedGamePackage.isNullOrBlank() || foreground != selectedGamePackage) {
+        // Freeze the selected package for the whole run; changing the picker cannot redirect active swipes.
+        if (targetGamePackage.isNullOrBlank() || foreground != targetGamePackage) {
             if (System.currentTimeMillis() > foregroundDeadline) {
                 stop("Автоигра остановлена: выбранное игровое приложение не на переднем плане. Открой Backpack Brawl и запусти автоигру снова.")
             } else {

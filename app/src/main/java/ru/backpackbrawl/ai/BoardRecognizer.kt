@@ -26,6 +26,7 @@ data class BoardSnapshot(
 
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
+    private const val FEATURE_VERSION = 2
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     @Volatile var latestFrameBitmap: Bitmap? = null
@@ -54,31 +55,6 @@ object BoardRecognizer {
         private set
     @Volatile var latestSnapshot: BoardSnapshot? = null
         private set
-
-    fun saveCurrentCellTemplate(
-        context: Context,
-        cellIndex: Int,
-        level: Int,
-        observedBoard: List<CellObservation> = latestSnapshot?.board ?: latestBoard
-    ): Boolean {
-        if (cellIndex !in 0..15 || level < 0) return false
-        val cell = observedBoard.getOrNull(cellIndex) ?: return false
-        if (cell.kind != CellKind.OCCUPIED || cell.features.isEmpty()) return false
-        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-        val levels = prefs.getString("rat_template_levels", "")!!.split(",")
-            .filter { it.isNotBlank() }.toMutableSet()
-        levels.add(level.toString())
-        val key = "rat_template_$level"
-        val previous = prefs.getString(key, "") ?: ""
-        val sample = cell.features.joinToString(",")
-        val savedSamples = previous.split("|").filter { it.isNotBlank() && it != sample }.takeLast(MAX_SAMPLES_PER_LEVEL - 1) + sample
-        val combined = savedSamples.joinToString("|")
-        prefs.edit()
-            .putString(key, combined)
-            .putString("rat_template_levels", levels.sorted().joinToString(","))
-            .apply()
-        return true
-    }
 
     /**
      * Learns the appearance of newly-created levels from the known merge result.
@@ -133,7 +109,7 @@ object BoardRecognizer {
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val templates = loadTemplates(prefs)
         // Do not relabel a spawn if it already matches a known evolution stage.
-        if (matchLevel(cell.features, templates) != null) return 0
+        if (cell.level == 0 || matchLevel(cell.features, templates) != null) return 0
         val key = "rat_template_0"
         val previous = prefs.getString(key, "") ?: ""
         val samples = previous.split("|").filter { it.isNotBlank() }
@@ -165,6 +141,7 @@ object BoardRecognizer {
             return
         }
         val prefs = ctx.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        ensureFeatureVersion(prefs)
         val selectedGame = prefs.getString("game_package", null)
         // Keep the diagnostic preview from the selected game, not from the bot screen
         // after the user returns here to inspect it.
@@ -203,7 +180,11 @@ object BoardRecognizer {
         val xs = pts.map { it.first }; val ys = pts.map { it.second }
         val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
-        val templates = loadTemplates(prefs)
+        val templates = loadTemplates(prefs).toMutableMap()
+        val guideTemplates = loadGuideTemplates(pixels, image.width, image.height, rowStride, pixelStride, xs, ys, cellW, cellH)
+        guideTemplates.forEach { (level, features) ->
+            templates[level] = listOf(features) + (templates[level] ?: emptyList())
+        }
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
@@ -265,6 +246,9 @@ object BoardRecognizer {
         var maxL = 0
         val histogram = FloatArray(24)
         val luminanceSamples = FloatArray(64)
+        val redSamples = IntArray(64)
+        val greenSamples = IntArray(64)
+        val blueSamples = IntArray(64)
         var validSamples = 0
         for (gy in 0..7) for (gx in 0..7) {
             val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, imageWidth - 1)
@@ -277,13 +261,14 @@ object BoardRecognizer {
             val blue = pixels.get(offset + 2).toInt() and 0xff
             validSamples++
             val l = (red * 30 + green * 59 + blue * 11) / 100
-            luminanceSamples[gy * 8 + gx] = l / 255f
+            val sampleIndex = gy * 8 + gx
+            luminanceSamples[sampleIndex] = l / 255f
+            redSamples[sampleIndex] = red
+            greenSamples[sampleIndex] = green
+            blueSamples[sampleIndex] = blue
             sum += l
             sumSq += l.toDouble() * l
             minL = minOf(minL, l); maxL = maxOf(maxL, l)
-            histogram[(red * 8 / 256).coerceIn(0,7)]++
-            histogram[8 + (green * 8 / 256).coerceIn(0,7)]++
-            histogram[16 + (blue * 8 / 256).coerceIn(0,7)]++
         }
         if (validSamples != 64) {
             val unknownFeatures = List(40) { 0f }
@@ -302,19 +287,54 @@ object BoardRecognizer {
             CellKind.OCCUPIED -> ((variance / 900.0).toFloat()).coerceIn(0.5f, 0.95f)
             CellKind.UNKNOWN -> 0.0f
         }
-        // Keep the color histogram, but add a coarse 4x4 spatial luminance map.
-        // This helps distinguish silhouettes and internal layouts with similar colors.
+        // Remove the flat tile/background color before building the rat descriptor.
+        // The same sprite appears on a light board tile and on the dark evolution strip.
+        val edgeColors = (0 until 64).filter { index ->
+            val x = index % 8; val y = index / 8
+            x == 0 || x == 7 || y == 0 || y == 7
+        }
+        fun median(values: List<Int>): Int = values.sorted().let { it[it.size / 2] }
+        val bgR = median(edgeColors.map { redSamples[it] })
+        val bgG = median(edgeColors.map { greenSamples[it] })
+        val bgB = median(edgeColors.map { blueSamples[it] })
+        val foreground = BooleanArray(64)
+        var foregroundCount = 0
+        for (i in 0 until 64) {
+            val dr = redSamples[i] - bgR
+            val dg = greenSamples[i] - bgG
+            val db = blueSamples[i] - bgB
+            val distance = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
+            if (distance >= 34f) {
+                foreground[i] = true
+                foregroundCount++
+            }
+        }
+        // Empty cells have no foreground; retaining all pixels keeps their per-cell
+        // baseline stable, while rat templates are normalized over sprite pixels only.
+        val useForeground = foregroundCount >= 4
+        val histogramCount = if (useForeground) foregroundCount.toFloat() else 64f
+        for (i in 0 until 64) {
+            if (useForeground && !foreground[i]) continue
+            histogram[(redSamples[i] * 8 / 256).coerceIn(0,7)]++
+            histogram[8 + (greenSamples[i] * 8 / 256).coerceIn(0,7)]++
+            histogram[16 + (blueSamples[i] * 8 / 256).coerceIn(0,7)]++
+        }
+        // A 4x4 spatial map describes where the sprite pixels are, independent of
+        // whether the tile behind them is light gray or the evolution strip is dark.
         val spatial = ArrayList<Float>(16)
-        val range = ((maxL - minL).coerceAtLeast(24)).toFloat() / 255f
         for (gy in 0..3) for (gx in 0..3) {
             var local = 0f
+            var count = 0
             for (dy in 0..1) for (dx in 0..1) {
-                local += luminanceSamples[(gy * 2 + dy) * 8 + gx * 2 + dx]
+                val index = (gy * 2 + dy) * 8 + gx * 2 + dx
+                if (!useForeground || foreground[index]) {
+                    local += luminanceSamples[index]
+                    count++
+                }
             }
-            local /= 4f
-            spatial.add(((local - mean.toFloat() / 255f) / range * 0.5f + 0.5f).coerceIn(0f, 1f))
+            spatial.add(if (count == 0) 0f else local / count)
         }
-        val features = histogram.map { it / 192f } + spatial
+        val features = histogram.map { it / histogramCount } + spatial
         return Sample(kind, fingerprint(kind, features), confidence, features)
     }
 
@@ -387,6 +407,54 @@ object BoardRecognizer {
         mix(kind.ordinal)
         for (value in features) mix((value.coerceIn(0f, 1f) * 31f).toInt())
         return hash
+    }
+
+    private fun ensureFeatureVersion(prefs: android.content.SharedPreferences) {
+        if (prefs.getInt("vision_feature_version", 0) == FEATURE_VERSION) return
+        val oldLevels = (prefs.getString("rat_template_levels", "") ?: "")
+            .split(",").mapNotNull { it.toIntOrNull() }
+        val edit = prefs.edit().remove("rat_template_levels")
+        oldLevels.forEach { edit.remove("rat_template_$it") }
+        for (index in 0 until 16) edit.remove("empty_cell_$index")
+        edit.putInt("vision_feature_version", FEATURE_VERSION).apply()
+    }
+
+    /**
+     * The game's own evolution strip is a built-in labeled reference set:
+     * two rows of five sprites, ordered from level 0 to level 9.
+     * Coordinates are derived from the one-time 4x4 calibration, not fixed pixels.
+     */
+    private fun loadGuideTemplates(
+        pixels: ByteBuffer,
+        imageWidth: Int,
+        imageHeight: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        xs: List<Float>,
+        ys: List<Float>,
+        cellW: Float,
+        cellH: Float
+    ): Map<Int, List<Float>> {
+        if (xs.size != 16 || ys.size != 16 || cellW <= 0f || cellH <= 0f) return emptyMap()
+        val boardLeft = xs.min() - cellW * 0.5f
+        val boardBottom = ys.max() + cellH * 0.5f
+        val firstX = boardLeft + cellW * 0.42f
+        val columnStep = cellW * 0.68f
+        val rowCenters = listOf(boardBottom + cellH * 1.15f, boardBottom + cellH * 1.70f)
+        val guideW = cellW * 0.68f
+        val guideH = cellH * 0.56f
+        val result = LinkedHashMap<Int, List<Float>>()
+        for (row in 0..1) for (column in 0..4) {
+            val cx = firstX + column * columnStep
+            val cy = rowCenters[row]
+            if (cx - guideW * 0.46f < 0f || cx + guideW * 0.46f >= imageWidth ||
+                cy - guideH * 0.46f < 0f || cy + guideH * 0.46f >= imageHeight) continue
+            val sample = sampleCell(pixels, imageWidth, imageHeight, rowStride, pixelStride, cx, cy, guideW, guideH)
+            if (sample.kind == CellKind.OCCUPIED && sample.confidence >= 0.35f && sample.features.size == 40) {
+                result[row * 5 + column] = sample.features
+            }
+        }
+        return result
     }
 
     private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {

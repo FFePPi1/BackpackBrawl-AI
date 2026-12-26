@@ -9,12 +9,16 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -115,7 +119,8 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else toast("Разрешение наложения уже выдано")
         }
-        addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
+        addButton(root, "ПРОВЕРИТЬ ЗАХВАТ И СЕТКУ (тестовый снимок)") { showCaptureDiagnostics() }
+        addButton(root, "Диагностика распознанных клеток 4×4") { showBoardDiagnostics() }
         addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
         addButton(root, "ЗАПУСТИТЬ АВТОИГРУ (откроет игру автоматически)") {
             val capture = ScreenCaptureService.instance
@@ -175,6 +180,92 @@ class MainActivity : Activity() {
                 intent.removeExtra("stop_autoplay")
             }
         }
+    }
+
+    private fun showCaptureDiagnostics() {
+        val prefs = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val raw = prefs.getString("grid_points", null)
+        val points = raw.orEmpty().split(";").mapNotNull { item ->
+            val pair = item.split(",")
+            if (pair.size != 2) null else {
+                val x = pair[0].toFloatOrNull()
+                val y = pair[1].toFloatOrNull()
+                if (x == null || y == null) null else x to y
+            }
+        }
+        val bitmap = BoardRecognizer.latestFrameBitmap
+        val board = BoardRecognizer.latestBoard
+        val captureAge = if (BoardRecognizer.latestCaptureAtMs > 0L)
+            "${(System.currentTimeMillis() - BoardRecognizer.latestCaptureAtMs).coerceAtLeast(0L)} мс назад"
+        else "нет"
+        val statusText = buildString {
+            append("Захват: ${if (ScreenCaptureService.instance != null) "служба работает" else "служба НЕ запущена"}\n")
+            append("Кадров получено: ${BoardRecognizer.latestCaptureCount}\n")
+            append("Последний кадр: $captureAge\n")
+            append("Размер экрана захвата: ${BoardRecognizer.latestCaptureWidth}×${BoardRecognizer.latestCaptureHeight}\n")
+            append("Подготовка снимка: ${BoardRecognizer.latestCaptureError}\n")
+            append("Точки калибровки: ${points.size}/16 (сохранено: ${prefs.getInt("calibration_count", 0)}/16)\n")
+            append("Служба управления: ${if (GameAccessibilityService.instance != null) "включена" else "НЕ включена"}\n")
+            append("Игра на переднем плане: ${GameAccessibilityService.foregroundPackageName ?: "не определена"}\n")
+            append("Кадров распознавания поля: ${BoardRecognizer.latestFrameId}\n")
+            append("Клеток в последнем анализе: ${board.size}/16\n")
+            append("Состояние автоигры: ${prefs.getString("autoplay_status", "ещё не запускалась")}")
+        }
+        val preview = bitmap?.copy(Bitmap.Config.ARGB_8888, true)
+        if (preview != null && points.isNotEmpty()) {
+            val canvas = Canvas(preview)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.YELLOW
+                style = Paint.Style.STROKE
+                strokeWidth = (preview.width / 180f).coerceAtLeast(2f)
+            }
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.RED
+                textSize = (preview.width / 28f).coerceAtLeast(16f)
+                style = Paint.Style.FILL
+                setShadowLayer(4f, 1f, 1f, android.graphics.Color.BLACK)
+            }
+            val scaleX = preview.width.toFloat() / BoardRecognizer.latestCaptureWidth.coerceAtLeast(1)
+            val scaleY = preview.height.toFloat() / BoardRecognizer.latestCaptureHeight.coerceAtLeast(1)
+            points.forEachIndexed { index, point ->
+                val x = point.first * scaleX
+                val y = point.second * scaleY
+                canvas.drawCircle(x, y, (preview.width / 75f).coerceAtLeast(8f), paint)
+                canvas.drawText((index + 1).toString(), x + 8f, y - 8f, textPaint)
+            }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 12, 20, 8)
+        }
+        content.addView(TextView(this).apply {
+            text = statusText
+            textSize = 14f
+        })
+        if (preview != null) {
+            content.addView(ImageView(this).apply {
+                setImageBitmap(preview)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                maxHeight = (resources.displayMetrics.density * 520).toInt()
+                contentDescription = "Последний снимок экрана с отмеченными точками калибровки"
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        } else {
+            content.addView(TextView(this).apply {
+                text = "\nСнимка пока нет. Если кадров 0 — проверь разрешение захвата экрана и перезапусти захват."
+                textSize = 14f
+            })
+        }
+        val scroll = ScrollView(this).apply { addView(content) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Тест: как бот видит экран")
+            .setView(scroll)
+            .setPositiveButton("Обновить") { _, _ -> showCaptureDiagnostics() }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun calculateBestMove() {

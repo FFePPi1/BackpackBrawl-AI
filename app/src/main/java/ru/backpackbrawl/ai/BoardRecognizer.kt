@@ -114,6 +114,42 @@ object BoardRecognizer {
         return learned
     }
 
+    /**
+     * A newly spawned rat is a confirmed base-level example: the game creates
+     * fresh pieces at the starting stage. Learn it automatically after the
+     * deterministic part of a swipe has been verified.
+     */
+    fun learnSpawnedBaseRat(
+        context: Context,
+        expectedBoard: BoardState,
+        observedBoard: List<CellObservation>
+    ): Int {
+        if (observedBoard.size != 16) return 0
+        val expectedOccupied = expectedBoard.cells.indices.filter { expectedBoard.cells[it] != null }.toSet()
+        val spawned = observedBoard.filter { it.kind == CellKind.OCCUPIED && it.index !in expectedOccupied }
+        if (spawned.size != 1) return 0
+        val cell = spawned.single()
+        if (cell.features.size != 40) return 0
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val templates = loadTemplates(prefs)
+        // Do not relabel a spawn if it already matches a known evolution stage.
+        if (matchLevel(cell.features, templates) != null) return 0
+        val key = "rat_template_0"
+        val previous = prefs.getString(key, "") ?: ""
+        val samples = previous.split("|").filter { it.isNotBlank() }
+        val sample = cell.features.joinToString(",")
+        if (sample in samples) return 0
+        val updated = (samples + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
+        val levels = (prefs.getString("rat_template_levels", "") ?: "")
+            .split(",").filter { it.isNotBlank() }.toMutableSet()
+        levels.add("0")
+        prefs.edit()
+            .putString(key, updated.joinToString("|"))
+            .putString("rat_template_levels", levels.sorted().joinToString(","))
+            .apply()
+        return 1
+    }
+
     fun recordCaptureFailure(message: String) {
         latestCaptureError = message
     }

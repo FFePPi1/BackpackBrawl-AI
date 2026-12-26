@@ -145,4 +145,44 @@ class BoardStateTest {
         assertFalse(board.move(MoveDirection.UP).changed)
         assertFalse(board.move(MoveDirection.DOWN).changed)
     }
+
+    @Test fun transitionVerifierAllowsOneSpawnButRejectsMultipleExtras() {
+        val expected = BoardState(listOf(1,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        fun observations(extra: List<Int>): List<CellObservation> {
+            val occupied = (listOf(0) + extra).toSet()
+            return (0 until 16).map { index ->
+                if (index in occupied) CellObservation(index, CellKind.OCCUPIED, index.toLong(), 0.9f, if (index == 0) 1 else 0)
+                else CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            }
+        }
+        assertTrue(MoveTransitionVerifier.matches(expected, observations(listOf(7)), emptySet()))
+        assertFalse(MoveTransitionVerifier.matches(expected, observations(listOf(7, 11)), emptySet()))
+    }
+
+    @Test fun transitionVerifierOnlyAllowsUnknownLevelAtPredictedMergeCell() {
+        val expected = BoardState(listOf(4,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val observed = (0 until 16).map { index ->
+            when (index) {
+                0 -> CellObservation(index, CellKind.OCCUPIED, 0L, 0.1f, null)
+                else -> CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            }
+        }
+        assertTrue(MoveTransitionVerifier.matches(expected, observed, setOf(0)))
+        assertFalse(MoveTransitionVerifier.matches(expected, observed, emptySet()))
+    }
+
+    @Test fun transitionVerifierRejectsChangedKnownPieceAndMissingPiece() {
+        val expected = BoardState(listOf(2,1,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val wrongLevel = (0 until 16).map { index ->
+            when (index) {
+                0 -> CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 2)
+                1 -> CellObservation(index, CellKind.OCCUPIED, 1L, 0.9f, 9)
+                else -> CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            }
+        }
+        val missing = wrongLevel.map { if (it.index == 1) it.copy(kind = CellKind.EMPTY, level = null) else it }
+        assertFalse(MoveTransitionVerifier.matches(expected, wrongLevel, emptySet()))
+        assertFalse(MoveTransitionVerifier.matches(expected, missing, emptySet()))
+    }
+
 }

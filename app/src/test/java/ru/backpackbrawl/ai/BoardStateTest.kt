@@ -29,7 +29,7 @@ class BoardStateTest {
     }
 
     @Test fun fullBoardStillChecksAllDirections() {
-        val board = BoardState(listOf(0,1,2,3, 3,2,1,0, 0,1,2,3, 3,2,1,0))
+        val board = BoardState(listOf(0,0,2,3, 3,2,1,0, 0,1,2,3, 3,2,1,0))
         assertTrue(board.isFull())
         assertTrue(board.legalMoves().isNotEmpty())
         assertNotNull(MovePlanner.bestMove(board))

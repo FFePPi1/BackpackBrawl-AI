@@ -243,6 +243,8 @@ class MainActivity : Activity() {
         else "игровой кадр ещё не сохранён"
         val statusText = buildString {
             append("Захват: ${if (ScreenCaptureService.instance != null) "служба работает" else "служба НЕ запущена"}\n")
+            append("Вызовов обработчика кадров: ${ScreenCaptureService.readerCallbackCount}\n")
+            append("Ошибка службы захвата: ${ScreenCaptureService.lastServiceError}\n")
             append("Кадров получено: ${BoardRecognizer.latestCaptureCount}\n")
             append("Последний снимок ИГРЫ: $captureAge\n")
             append("Размер экрана захвата: ${BoardRecognizer.latestCaptureWidth}×${BoardRecognizer.latestCaptureHeight}\n")

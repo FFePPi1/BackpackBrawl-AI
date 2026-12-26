@@ -25,6 +25,7 @@ class GameAccessibilityService : AccessibilityService() {
     private var overlay: CalibrationView? = null
     private var wm: WindowManager? = null
     private val points = mutableListOf<Pair<Float,Float>>()
+    @Volatile private var forwardingCalibrationTap = false
 
     override fun onServiceConnected() { instance = this; wm = getSystemService(WINDOW_SERVICE) as WindowManager }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -53,7 +54,7 @@ class GameAccessibilityService : AccessibilityService() {
     fun beginCalibration() {
         if (overlay != null) return
         points.clear()
-        overlay = CalibrationView(this) { x, y ->
+        overlay = CalibrationView(this, { x, y ->
             points.add(x to y)
             tap(x, y)
             getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
@@ -70,7 +71,7 @@ class GameAccessibilityService : AccessibilityService() {
                 }
                 overlay?.postDelayed({ removeOverlay() }, 1800)
             } else overlay?.invalidate()
-        }
+        }, { forwardingCalibrationTap })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                    else WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
@@ -102,7 +103,16 @@ class GameAccessibilityService : AccessibilityService() {
     private fun tap(x: Float, y: Float) {
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 70)).build()
-        dispatchGesture(g, null, null)
+        forwardingCalibrationTap = true
+        val accepted = dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                forwardingCalibrationTap = false
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                forwardingCalibrationTap = false
+            }
+        }, Handler(Looper.getMainLooper()))
+        if (!accepted) forwardingCalibrationTap = false
     }
 
     fun swipe(direction: String, duration: Long = 220L): Boolean {
@@ -131,7 +141,7 @@ class GameAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private class CalibrationView(context: Context, val onPoint: (Float,Float)->Unit) : View(context) {
+    private class CalibrationView(context: Context, val onPoint: (Float,Float)->Unit, val isForwardingSyntheticTap: () -> Boolean) : View(context) {
         private val paint = Paint(3)
         private var count = 0
         private var complete = false
@@ -163,6 +173,8 @@ class GameAccessibilityService : AccessibilityService() {
             }
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            // dispatchGesture re-injects the forwarded tap; ignore it so one physical tap is counted once.
+            if (isForwardingSyntheticTap()) return true
             if (e.action == MotionEvent.ACTION_UP && !complete && !error && count < 16) {
                 count++
                 markers.add(e.x to e.y)

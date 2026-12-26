@@ -59,7 +59,10 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
             return
         }
-        val accessibility = GameAccessibilityService.instance
+        val accessibility = GameAccessibilityService.instance ?: run {
+            publishStatus("Автоигра не запущена: служба специальных возможностей отключилась. Включи её и повтори запуск.")
+            return
+        }
         // Freeze the selected package for this session. The picker cannot redirect active swipes.
         targetGamePackage = selectedGamePackage
         running = true

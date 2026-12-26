@@ -146,13 +146,14 @@ class AutoPlayController(
             stop("Автоигра остановлена: служба специальных возможностей отключена.")
             return
         }
-        val foreground = GameAccessibilityService.foregroundPackageName
+        val foreground = GameAccessibilityService.instance?.currentForegroundPackage()
+            ?: GameAccessibilityService.foregroundPackageName
         // Freeze the selected package for the whole run; changing the picker cannot redirect active swipes.
         if (targetGamePackage.isNullOrBlank() || foreground != targetGamePackage) {
             if (System.currentTimeMillis() > foregroundDeadline) {
                 stop("Не удалось вывести выбранную игру на экран. Автоигра остановлена без свайпов.")
             } else {
-                publishStatus("Запускаю выбранную игру и жду её появления на экране…")
+                publishStatus("Жду выбранную игру. На переднем плане: " + (foreground ?: "приложение не определено") + ".")
             }
             return
         }

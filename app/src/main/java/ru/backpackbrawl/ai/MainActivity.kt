@@ -163,7 +163,11 @@ class MainActivity : Activity() {
             } else toast("Не удалось сохранить: сначала запусти захват и дождись распознавания занятой клетки")
         }
         addButton(root, "Статус ИИ") {
-            status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }} • Кадров: ${prefs.getLong("frames_seen",0)}\nХоды: ${prefs.getInt("autoplay_moves",0)} • Подтверждено: ${prefs.getInt("autoplay_verified_moves",0)} • Слияния: ${prefs.getInt("autoplay_verified_merges",0)} • Новые образцы: ${prefs.getInt("autoplay_learned_samples",0)}\nАвтоигра: ${prefs.getString("autoplay_status","ещё не запускалась")}"
+            val captureRunning = ScreenCaptureService.instance != null
+            val lastFrameAge = if (BoardRecognizer.latestCaptureAtMs > 0L)
+                "${(System.currentTimeMillis() - BoardRecognizer.latestCaptureAtMs).coerceAtLeast(0L) / 1000} сек. назад"
+                else "кадров ещё нет"
+            status.text = "Захват экрана: ${if (captureRunning) "РАБОТАЕТ" else "не активен"} • Обработчик вызван: ${ScreenCaptureService.readerCallbackCount} раз\nПоследний кадр: $lastFrameAge • Всего кадров: ${BoardRecognizer.latestCaptureCount}\nТочки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }}\nХоды: ${prefs.getInt("autoplay_moves",0)} • Подтверждено: ${prefs.getInt("autoplay_verified_moves",0)} • Слияния: ${prefs.getInt("autoplay_verified_merges",0)} • Новые образцы: ${prefs.getInt("autoplay_learned_samples",0)}\nСостояние автоигры: ${prefs.getString("autoplay_status","ещё не запускалась")}";
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)

@@ -51,7 +51,8 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: включи службу специальных возможностей.")
             return
         }
-        if (BoardRecognizer.latestFrameAtMs == 0L || System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs > FRAME_STALE_MS) {
+        val initialSnapshot = BoardRecognizer.latestSnapshot
+        if (initialSnapshot == null || System.currentTimeMillis() - initialSnapshot.capturedAtMs > FRAME_STALE_MS) {
             publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
             return
         }
@@ -61,7 +62,7 @@ class AutoPlayController(
         waitingForMove = false
         movesMade = 0
         expectedBoardAfterMove = null
-        lastProcessedFrameId = BoardRecognizer.latestFrameId - 1L
+        lastProcessedFrameId = initialSnapshot.frameId - 1L
         showRunningNotification()
         publishStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
         handler.postDelayed(tickTask, START_DELAY_MS)
@@ -122,10 +123,15 @@ class AutoPlayController(
     }
 
     private fun tick() {
-        val board = BoardRecognizer.latestBoard
-        val fingerprint = BoardRecognizer.latestFingerprint
-        val frameId = BoardRecognizer.latestFrameId
-        val frameAge = System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs
+        val snapshot = BoardRecognizer.latestSnapshot
+        if (snapshot == null) {
+            publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
+            return
+        }
+        val board = snapshot.board
+        val fingerprint = snapshot.fingerprint
+        val frameId = snapshot.frameId
+        val frameAge = System.currentTimeMillis() - snapshot.capturedAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
             return
@@ -164,7 +170,7 @@ class AutoPlayController(
                 stop("Автоигра остановлена: фактическое поле не совпало с ожидаемым результатом хода. Обучение пропущено, чтобы не записать неверный уровень.")
                 return
             }
-            val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges)
+            val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
             val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
             stats.edit()
                 .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)

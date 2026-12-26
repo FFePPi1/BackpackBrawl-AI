@@ -70,6 +70,19 @@ class GameAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Open the game and show the compact controls without repeating calibration. */
+    fun launchGameWithControlPanel(gamePackage: String): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(gamePackage) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return try {
+            startActivity(intent)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (instance === this && currentForegroundPackage() == gamePackage) showControlPanel()
+            }, 1600L)
+            true
+        } catch (_: Exception) { false }
+    }
+
     /** Bring the selected game to the foreground without showing calibration again. */
     fun launchGameForAutoplay(gamePackage: String): Boolean {
         if (currentForegroundPackage() == gamePackage) return true

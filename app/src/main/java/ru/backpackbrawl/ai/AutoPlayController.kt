@@ -1,0 +1,150 @@
+package ru.backpackbrawl.ai
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+
+/**
+ * Conservative closed-loop controller. It only acts on a stable, fully decoded board,
+ * waits for the board to change and settle, then learns the level created by each merge.
+ */
+class AutoPlayController(
+    context: Context,
+    private val onStatus: (String) -> Unit
+) {
+    private val appContext = context.applicationContext
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var running = false
+    private var stableFingerprint: List<Long> = emptyList()
+    private var stableFrames = 0
+    private var waitingForMove = false
+    private var beforeFingerprint: List<Long> = emptyList()
+    private var pendingMerges: List<Pair<Int, Int>> = emptyList()
+    private var moveDeadline = 0L
+    private var movesMade = 0
+    private val tickTask = object : Runnable {
+        override fun run() {
+            if (!running) return
+            tick()
+            if (running) handler.postDelayed(this, POLL_MS)
+        }
+    }
+
+    val isRunning: Boolean get() = running
+
+    fun start() {
+        if (running) return
+        val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        if (prefs.getInt("calibration_count", 0) != 16) {
+            onStatus("Автоигра не запущена: сначала откалибруй все 16 клеток.")
+            return
+        }
+        if (GameAccessibilityService.instance == null) {
+            onStatus("Автоигра не запущена: включи службу специальных возможностей.")
+            return
+        }
+        running = true
+        stableFingerprint = emptyList()
+        stableFrames = 0
+        waitingForMove = false
+        movesMade = 0
+        onStatus("Автоигра включена. Жду стабильного распознавания поля…")
+        handler.post(tickTask)
+    }
+
+    fun stop(message: String = "Автоигра остановлена.") {
+        running = false
+        handler.removeCallbacks(tickTask)
+        waitingForMove = false
+        onStatus(message)
+    }
+
+    private fun tick() {
+        val board = BoardRecognizer.latestBoard
+        val fingerprint = BoardRecognizer.latestFingerprint
+        if (board.size != 16 || fingerprint.size != 16) {
+            onStatus("Автоигра: ожидаю кадр с полем 4×4.")
+            return
+        }
+
+        if (fingerprint == stableFingerprint) stableFrames++ else {
+            stableFingerprint = fingerprint
+            stableFrames = 1
+        }
+        if (stableFrames < REQUIRED_STABLE_FRAMES) {
+            onStatus("Автоигра: проверяю стабильность поля ($stableFrames/$REQUIRED_STABLE_FRAMES).")
+            return
+        }
+
+        if (waitingForMove) {
+            if (fingerprint == beforeFingerprint) {
+                if (System.currentTimeMillis() > moveDeadline) {
+                    stop("Автоигра остановлена: после свайпа поле не изменилось. Проверь координаты калибровки и правила игры.")
+                } else onStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
+                return
+            }
+            val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges)
+            waitingForMove = false
+            onStatus("Поле изменилось. Новых уровней распознано по слияниям: $learned. Проверяю следующий ход…")
+            // Give the recognizer at least one more fresh frame using the new templates.
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            return
+        }
+
+        val decoded = decode(board)
+        if (decoded == null) {
+            val unknownCells = board.filter { it.kind == CellKind.UNKNOWN }.map { it.index + 1 }
+            val unknownRats = board.filter { it.kind == CellKind.OCCUPIED && it.level == null }.map { it.index + 1 }
+            stop("Автоигра на паузе: не могу безопасно определить поле. Неясные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}; крысы без уровня: ${unknownRats.joinToString().ifBlank { "нет" }}. Нужен образец начального уровня или проверка распознавания.")
+            return
+        }
+
+        val plan = AiEngine(appContext).chooseMove(decoded)
+        if (plan == null) {
+            stop("Ходов нет: проверены все четыре направления. Поле может быть заполнено — это само по себе не считается поражением.")
+            return
+        }
+        val service = GameAccessibilityService.instance
+        if (service == null) {
+            stop("Автоигра остановлена: служба специальных возможностей отключена.")
+            return
+        }
+        val mergeTargets = plan.result.mergedIndices.mapNotNull { index ->
+            plan.result.board.cells[index]?.let { index to it }
+        }
+        beforeFingerprint = fingerprint
+        pendingMerges = mergeTargets
+        moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
+        if (!service.swipe(plan.direction.name)) {
+            stop("Свайп не принят Android. Автоигра остановлена без повторной попытки.")
+            return
+        }
+        waitingForMove = true
+        movesMade++
+        appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+            .putInt("autoplay_moves", movesMade)
+            .putString("autoplay_last_direction", plan.direction.name)
+            .apply()
+        onStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
+    }
+
+    private fun decode(board: List<CellObservation>): BoardState? {
+        if (board.size != 16 || board.any {
+                it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null)
+            }) return null
+        return BoardState(board.map {
+            when (it.kind) {
+                CellKind.EMPTY -> null
+                CellKind.OCCUPIED -> it.level
+                CellKind.UNKNOWN -> null
+            }
+        })
+    }
+
+    companion object {
+        private const val POLL_MS = 250L
+        private const val MOVE_TIMEOUT_MS = 6500L
+        private const val REQUIRED_STABLE_FRAMES = 3
+    }
+}

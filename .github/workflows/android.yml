@@ -14,9 +14,9 @@ jobs:
         with:
           gradle-version: 8.9
       - name: Run game logic unit tests
-        run: gradle testDebugUnitTest
+        run: gradle testDebugUnitTest -PBUILD_NUMBER=${{ github.run_number }}
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug -PBUILD_NUMBER=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: BackpackBrawlAI-debug

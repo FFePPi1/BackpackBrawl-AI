@@ -45,6 +45,10 @@ class AutoPlayController(
             onStatus("Автоигра не запущена: включи службу специальных возможностей.")
             return
         }
+        if (BoardRecognizer.latestFrameAtMs == 0L || System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs > FRAME_STALE_MS) {
+            onStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
+            return
+        }
         running = true
         stableFingerprint = emptyList()
         stableFrames = 0
@@ -206,6 +210,7 @@ class AutoPlayController(
 
     companion object {
         private const val POLL_MS = 250L
+        private const val START_DELAY_MS = 5000L
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L
         private const val REQUIRED_STABLE_FRAMES = 3

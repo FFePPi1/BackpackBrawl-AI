@@ -277,16 +277,9 @@ object BoardRecognizer {
         val mean = sum / 64.0
         val variance = (sumSq / 64.0) - mean * mean
         val contrast = maxL - minL
-        val kind = when {
-            variance < 90.0 && contrast < 45 -> CellKind.EMPTY
-            variance > 260.0 || contrast > 85 -> CellKind.OCCUPIED
-            else -> CellKind.UNKNOWN
-        }
-        val confidence = when (kind) {
-            CellKind.EMPTY -> (1f - (variance / 180.0).toFloat()).coerceIn(0.5f, 0.95f)
-            CellKind.OCCUPIED -> ((variance / 900.0).toFloat()).coerceIn(0.5f, 0.95f)
-            CellKind.UNKNOWN -> 0.0f
-        }
+        // Occupancy is finalized below using a local sprite-vs-tile mask.
+        var kind = CellKind.UNKNOWN
+        var confidence = 0f
         // Remove the flat tile/background color before building the rat descriptor.
         // The same sprite appears on a light board tile and on the dark evolution strip.
         val edgeColors = (0 until 64).filter { index ->
@@ -304,7 +297,7 @@ object BoardRecognizer {
             val dg = greenSamples[i] - bgG
             val db = blueSamples[i] - bgB
             val distance = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
-            if (distance >= 34f) {
+            if (distance >= 28f) {
                 foreground[i] = true
                 foregroundCount++
             }
@@ -312,6 +305,31 @@ object BoardRecognizer {
         // Empty cells have no foreground; retaining all pixels keeps their per-cell
         // baseline stable, while rat templates are normalized over sprite pixels only.
         val useForeground = foregroundCount >= 4
+        // Empty slots are mostly one continuous tile color; even a gray rat
+        // creates a compact group of pixels that differs from the local tile.
+        // Keep only the middle band uncertain to avoid false moves.
+        when {
+            foregroundCount <= 3 -> {
+                kind = CellKind.EMPTY
+                confidence = (0.90f - foregroundCount * 0.08f).coerceIn(0.60f, 0.90f)
+            }
+            foregroundCount >= 7 -> {
+                kind = CellKind.OCCUPIED
+                confidence = (0.55f + (foregroundCount - 7) / 30f).coerceIn(0.55f, 0.95f)
+            }
+            variance < 75.0 && contrast < 55 -> {
+                kind = CellKind.EMPTY
+                confidence = 0.58f
+            }
+            variance > 190.0 || contrast > 70 -> {
+                kind = CellKind.OCCUPIED
+                confidence = 0.58f
+            }
+            else -> {
+                kind = CellKind.UNKNOWN
+                confidence = 0f
+            }
+        }
         val histogramCount = if (useForeground) foregroundCount.toFloat() else 64f
         for (i in 0 until 64) {
             if (useForeground && !foreground[i]) continue

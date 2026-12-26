@@ -134,8 +134,15 @@ object BoardRecognizer {
                 it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } }
             }
         }
-        if (pts.size != 16 || image.planes.isEmpty()) return
-
+        if (pts.size != 16) {
+            latestCaptureError = "Кадр есть, но распознано точек: ${pts.size}/16. Повтори разметку и проверь сохранение."
+            return
+        }
+        if (image.planes.isEmpty()) {
+            latestCaptureError = "Кадр получен без доступных pixel planes"
+            return
+        }
+        latestCaptureError = "Кадр и 16 точек получены; анализирую клетки"
         val plane = image.planes[0]
         val pixels = plane.buffer.slice()
         val pixelStride = plane.pixelStride

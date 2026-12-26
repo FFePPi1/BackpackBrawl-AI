@@ -1,6 +1,12 @@
 package ru.backpackbrawl.ai
 
 import android.content.Context
+import android.content.Intent
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
@@ -64,6 +70,40 @@ class AutoPlayController(
         handler.removeCallbacks(tickTask)
         waitingForMove = false
         onStatus(message)
+    }
+
+    private fun showRunningNotification() {
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(AUTO_CHANNEL, "Автоигра", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val stopIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("stop_autoplay", true)
+        }
+        val stopPending = PendingIntent.getActivity(
+            appContext, STOP_REQUEST, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(appContext, AUTO_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(appContext)
+        }.setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Backpack Brawl AI — автоигра")
+            .setContentText("Бот управляет игрой. Нажми «Остановить», чтобы прекратить.")
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Остановить", stopPending)
+            .build()
+        manager.notify(AUTO_NOTIFICATION, notification)
+    }
+
+    private fun hideRunningNotification() {
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(AUTO_NOTIFICATION)
     }
 
     private fun tick() {
@@ -214,5 +254,8 @@ class AutoPlayController(
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L
         private const val REQUIRED_STABLE_FRAMES = 3
+        private const val AUTO_CHANNEL = "brawl_autoplay"
+        private const val AUTO_NOTIFICATION = 42
+        private const val STOP_REQUEST = 4201
     }
 }

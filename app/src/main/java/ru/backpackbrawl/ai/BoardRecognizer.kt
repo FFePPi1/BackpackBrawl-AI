@@ -337,9 +337,19 @@ object BoardRecognizer {
             }
             largestComponent = maxOf(largestComponent, componentSize)
         }
-        // Do not call a cell unknown just because a few pixels differ from the
-        // tile. A compact cluster is a sprite; scattered low-count noise is empty.
+        // In this game empty slots use a dark brown tile, while occupied slots
+        // have a clearly lighter inset card behind the rat. Use that large-area
+        // contrast first: sprite-edge noise alone was making dark empty slots look
+        // occupied on the first frame.
         when {
+            mean < 62.0 -> {
+                kind = CellKind.EMPTY
+                confidence = 0.88f
+            }
+            mean > 92.0 -> {
+                kind = CellKind.OCCUPIED
+                confidence = 0.78f
+            }
             foregroundCount >= 9 || largestComponent >= 5 -> {
                 kind = CellKind.OCCUPIED
                 confidence = (0.60f + (maxOf(foregroundCount, largestComponent) - 5) / 32f).coerceIn(0.60f, 0.95f)
@@ -493,18 +503,21 @@ object BoardRecognizer {
         val boardBottom = ys.max() + cellH * 0.5f
         val firstX = boardLeft + cellW * 0.42f
         val columnStep = cellW * 0.68f
-        val rowCenters = listOf(boardBottom + cellH * 1.15f, boardBottom + cellH * 1.70f)
+        // The current game screen shows one five-stage evolution strip below
+        // the board. The upper area can contain a transient toast, so do not
+        // interpret it as a second row of rat examples.
+        val guideY = boardBottom + cellH * 1.70f
         val guideW = cellW * 0.68f
         val guideH = cellH * 0.56f
         val result = LinkedHashMap<Int, List<Float>>()
-        for (row in 0..1) for (column in 0..4) {
+        for (column in 0..4) {
             val cx = firstX + column * columnStep
-            val cy = rowCenters[row]
+            val cy = guideY
             if (cx - guideW * 0.46f < 0f || cx + guideW * 0.46f >= imageWidth ||
                 cy - guideH * 0.46f < 0f || cy + guideH * 0.46f >= imageHeight) continue
             val sample = sampleCell(pixels, imageWidth, imageHeight, rowStride, pixelStride, cx, cy, guideW, guideH)
             if (sample.largestForegroundComponent >= 3 && sample.features.size == 40) {
-                result[row * 5 + column] = sample.features
+                result[column] = sample.features
             }
         }
         return result

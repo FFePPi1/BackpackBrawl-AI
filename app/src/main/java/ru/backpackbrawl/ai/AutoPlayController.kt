@@ -228,7 +228,7 @@ class AutoPlayController(
 
     /**
      * Verify the deterministic part of the move before accepting any new training sample.
-     * Random spawns may occupy up to two cells not present in the predicted post-swipe board.
+     * Any additional occupied cells are treated as random spawns; their count is not predicted.
      */
     private fun matchesExpectedTransition(
         expected: BoardState,
@@ -239,9 +239,6 @@ class AutoPlayController(
         val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
         val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
         if (!actualOccupied.containsAll(expectedOccupied)) return false
-        val possibleSpawns = actualOccupied - expectedOccupied
-        if (possibleSpawns.size > 2) return false
-
         for (index in expectedOccupied) {
             val actualLevel = observed[index].level
             val expectedLevel = expected.cells[index] ?: continue

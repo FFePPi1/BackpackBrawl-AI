@@ -156,7 +156,7 @@ class MainActivity : Activity() {
         }
         val symbols = board.map { cell -> when (cell.kind) {
             CellKind.EMPTY -> "·"
-            CellKind.OCCUPIED -> cell.level?.let { "К$it" } ?: "К?"
+            CellKind.OCCUPIED -> cell.level?.takeIf { cell.confidence >= 0.25f }?.let { "К$it" } ?: "К?"
             CellKind.UNKNOWN -> "?"
         } }
         val rows = (0..3).joinToString("\n") { r ->

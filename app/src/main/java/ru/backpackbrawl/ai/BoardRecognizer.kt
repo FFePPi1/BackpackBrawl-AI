@@ -20,6 +20,8 @@ data class CellObservation(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private val frames = AtomicLong(0)
+    private val emptyCandidateFingerprints = LongArray(16)
+    private val emptyCandidateFrames = IntArray(16)
     @Volatile var latestFingerprint: List<Long> = emptyList()
         private set
     @Volatile var latestBoard: List<CellObservation> = emptyList()
@@ -211,7 +213,17 @@ object BoardRecognizer {
         val stored = prefs.getString(key, null)
         if (stored.isNullOrBlank()) {
             if (sample.kind == CellKind.EMPTY && sample.confidence >= 0.8f) {
-                prefs.edit().putString(key, sample.features.joinToString(",")).apply()
+                if (emptyCandidateFingerprints[index] == sample.fingerprint) {
+                    emptyCandidateFrames[index]++
+                } else {
+                    emptyCandidateFingerprints[index] = sample.fingerprint
+                    emptyCandidateFrames[index] = 1
+                }
+                if (emptyCandidateFrames[index] >= 3) {
+                    prefs.edit().putString(key, sample.features.joinToString(",")).apply()
+                }
+            } else {
+                emptyCandidateFrames[index] = 0
             }
             return sample
         }

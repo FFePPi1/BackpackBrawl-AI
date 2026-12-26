@@ -296,7 +296,7 @@ class MainActivity : Activity() {
         val observed = BoardRecognizer.latestBoard
         if (observed.size != 16) { status.text = "Сначала дождись распознавания поля 4×4."; return }
         if (observed.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
-            status.text = "Ход не рассчитан: есть неизвестные клетки или нераспознанные уровни. Уточни образцы и повтори."
+            status.text = "Ход не рассчитан: есть неизвестные клетки или нераспознанные уровни. Дождись автоматического распознавания и повтори."
             return
         }
         val model = BoardState(observed.map { cell -> when (cell.kind) {

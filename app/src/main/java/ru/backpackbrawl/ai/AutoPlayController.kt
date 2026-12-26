@@ -44,7 +44,7 @@ class AutoPlayController(
         if (running) return
         val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         if (prefs.getInt("calibration_count", 0) != 16) {
-            onStatus("Автоигра не запущена: сначала откалибруй все 16 клеток.")
+            publishStatus("Автоигра не запущена: сначала откалибруй все 16 клеток.")
             return
         }
         if (GameAccessibilityService.instance == null) {
@@ -73,6 +73,13 @@ class AutoPlayController(
         waitingForMove = false
         expectedBoardAfterMove = null
         hideRunningNotification()
+        onStatus(message)
+    }
+
+    private fun publishStatus(message: String) {
+        appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+            .putString("autoplay_status", message)
+            .apply()
         onStatus(message)
     }
 

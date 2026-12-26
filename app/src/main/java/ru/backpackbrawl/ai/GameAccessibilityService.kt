@@ -34,8 +34,15 @@ class GameAccessibilityService : AccessibilityService() {
                 .putString("grid_points", points.joinToString(";") { "${it.first},${it.second}" })
                 .putInt("calibration_count", points.size).apply()
             if (points.size >= 16) {
-                overlay?.showComplete()
-                overlay?.postDelayed({ removeOverlay() }, 1200)
+                if (isValidGridCalibration(points)) {
+                    overlay?.showComplete()
+                } else {
+                    points.clear()
+                    getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+                        .remove("grid_points").putInt("calibration_count", 0).apply()
+                    overlay?.showError()
+                }
+                overlay?.postDelayed({ removeOverlay() }, 1800)
             } else overlay?.invalidate()
         }
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -45,6 +52,24 @@ class GameAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
         wm?.addView(overlay, params)
+    }
+
+    private fun isValidGridCalibration(values: List<Pair<Float, Float>>): Boolean {
+        if (values.size != 16) return false
+        val rows = (0..3).map { row -> values.subList(row * 4, row * 4 + 4) }
+        if (rows.any { row -> (0..2).any { row[it].first >= row[it + 1].first } }) return false
+        val rowY = rows.map { row -> row.map { it.second }.average().toFloat() }
+        if ((0..2).any { rowY[it] >= rowY[it + 1] }) return false
+        val colX = (0..3).map { col -> rows.map { it[col].first }.average().toFloat() }
+        if ((0..2).any { colX[it] >= colX[it + 1] }) return false
+        val stepX = ((colX[1] - colX[0]) + (colX[2] - colX[1]) + (colX[3] - colX[2])) / 3f
+        val stepY = ((rowY[1] - rowY[0]) + (rowY[2] - rowY[1]) + (rowY[3] - rowY[2])) / 3f
+        if (stepX <= 0f || stepY <= 0f) return false
+        for (row in 0..3) for (col in 0..3) {
+            if (kotlin.math.abs(rows[row][col].first - colX[col]) > stepX * 0.45f) return false
+            if (kotlin.math.abs(rows[row][col].second - rowY[row]) > stepY * 0.45f) return false
+        }
+        return true
     }
 
     private fun removeOverlay() { try { overlay?.let { wm?.removeView(it) } } catch (_: Exception) {}; overlay = null }
@@ -79,19 +104,39 @@ class GameAccessibilityService : AccessibilityService() {
         private val paint = Paint(3)
         private var count = 0
         private var complete = false
+        private var error = false
+        private val markers = mutableListOf<Pair<Float, Float>>()
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
-            paint.color = 0x66000000; c.drawColor(0x22000000)
-            paint.color = 0xFFFFFFFF.toInt(); paint.textSize = 42f
-            c.drawText(if (complete) "Калибровка завершена" else "Клетка ${count+1} из 16", 30f, 70f, paint)
-            paint.textSize = 28f; c.drawText("Нажимай центры: слева направо, сверху вниз",30f,112f,paint)
-            paint.color = 0xFFFFD54F.toInt(); paint.strokeWidth = 3f
-            // Visual feedback is a numbered marker at each received touch.
+            c.drawColor(0x22000000)
+            paint.color = 0xFFFFFFFF.toInt()
+            paint.textSize = 42f
+            val heading = when {
+                complete -> "Калибровка завершена"
+                error -> "Ошибка сетки — повтори калибровку"
+                else -> "Клетка ${count+1} из 16"
+            }
+            c.drawText(heading, 30f, 70f, paint)
+            paint.textSize = 28f
+            c.drawText("Нажимай центры: слева направо, сверху вниз",30f,112f,paint)
+            paint.color = 0xFFFFD54F.toInt()
+            paint.strokeWidth = 3f
+            markers.forEachIndexed { index, point ->
+                c.drawCircle(point.first, point.second, 18f, paint)
+                paint.textSize = 24f
+                c.drawText((index + 1).toString(), point.first + 22f, point.second + 8f, paint)
+            }
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (e.action == MotionEvent.ACTION_UP && !complete && count < 16) { count++; onPoint(e.rawX,e.rawY); invalidate() }
+            if (e.action == MotionEvent.ACTION_UP && !complete && !error && count < 16) {
+                count++
+                markers.add(e.x to e.y)
+                onPoint(e.rawX,e.rawY)
+                invalidate()
+            }
             return true
         }
         fun showComplete() { complete = true; invalidate() }
+        fun showError() { error = true; invalidate() }
     }
 }

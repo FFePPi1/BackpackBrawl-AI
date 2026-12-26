@@ -15,13 +15,19 @@ import android.content.Context
 import android.os.Build
 
 class GameAccessibilityService : AccessibilityService() {
-    companion object { @Volatile var instance: GameAccessibilityService? = null }
+    companion object {
+        @Volatile var instance: GameAccessibilityService? = null
+        @Volatile var foregroundPackageName: String? = null
+    }
     private var overlay: CalibrationView? = null
     private var wm: WindowManager? = null
     private val points = mutableListOf<Pair<Float,Float>>()
 
     override fun onServiceConnected() { instance = this; wm = getSystemService(WINDOW_SERVICE) as WindowManager }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val packageName = event?.packageName?.toString()
+        if (!packageName.isNullOrBlank()) foregroundPackageName = packageName
+    }
     override fun onInterrupt() {}
 
     fun beginCalibration() {
@@ -98,7 +104,12 @@ class GameAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    override fun onDestroy() { removeOverlay(); instance = null; super.onDestroy() }
+    override fun onDestroy() {
+        removeOverlay()
+        instance = null
+        foregroundPackageName = null
+        super.onDestroy()
+    }
 
     private class CalibrationView(context: Context, val onPoint: (Float,Float)->Unit) : View(context) {
         private val paint = Paint(3)

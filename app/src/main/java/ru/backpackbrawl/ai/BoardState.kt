@@ -72,7 +72,7 @@ object MovePlanner {
         }.maxByOrNull { it.score }
     }
 
-    private fun monotonicPenalty(values: List<Int?>): Long {
+    private fun lineMonotonicPenalty(values: List<Int?>): Long {
         val packed = values.filterNotNull()
         if (packed.size < 2) return 0L
         var increasing = 0L
@@ -111,8 +111,8 @@ object MovePlanner {
         for (line in 0..3) {
             val row = (0..3).map { b[line, it] }
             val column = (0..3).map { b[it, line] }
-            monotonicPenalty += monotonicPenalty(row)
-            monotonicPenalty += monotonicPenalty(column)
+            monotonicPenalty += lineMonotonicPenalty(row)
+            monotonicPenalty += lineMonotonicPenalty(column)
         }
 
         val corners = listOf(0, 3, 12, 15)

@@ -1,0 +1,58 @@
+package ru.backpackbrawl.ai
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.IBinder
+
+class ScreenCaptureService : Service() {
+    private var projection: MediaProjection? = null
+    private var reader: ImageReader? = null
+    private var display: VirtualDisplay? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createNotification()
+        val code = intent?.getIntExtra("result_code", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val data = intent?.getParcelableExtra<Intent>("projection_data")
+        if (code == Activity.RESULT_OK && data != null) {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = manager.getMediaProjection(code, data)
+            val metrics = resources.displayMetrics
+            reader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
+            display = projection?.createVirtualDisplay("BrawlCapture", metrics.widthPixels, metrics.heightPixels,
+                metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null)
+            reader?.setOnImageAvailableListener({ r ->
+                val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try { BoardRecognizer.observe(image) } finally { image.close() }
+            }, null)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun createNotification() {
+        val channelId = "brawl_capture"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(channelId, "Захват экрана", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val n = Notification.Builder(this, channelId)
+            .setContentTitle("Backpack Brawl AI")
+            .setContentText("Захват экрана активен")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .build()
+        startForeground(41, n)
+    }
+
+    override fun onDestroy() {
+        display?.release(); reader?.close(); projection?.stop()
+        super.onDestroy()
+    }
+    override fun onBind(intent: Intent?): IBinder? = null
+}

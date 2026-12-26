@@ -107,12 +107,14 @@ object BoardRecognizer {
         var minL = 255
         var maxL = 0
         val histogram = FloatArray(24)
+        val luminanceSamples = FloatArray(64)
         for (gy in 0..7) for (gx in 0..7) {
             val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, b.width - 1)
             val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, b.height - 1)
             val c = b.getPixel(x, y)
             val red = Color.red(c); val green = Color.green(c); val blue = Color.blue(c)
             val l = (red * 30 + green * 59 + blue * 11) / 100
+            luminanceSamples[gy * 8 + gx] = l / 255f
             if (l > 100) hash = hash or (1L shl bit)
             bit++
             sum += l
@@ -135,7 +137,19 @@ object BoardRecognizer {
             CellKind.OCCUPIED -> ((variance / 900.0).toFloat()).coerceIn(0.5f, 0.95f)
             CellKind.UNKNOWN -> 0.0f
         }
-        val features = histogram.map { it / 192f }
+        // Keep the color histogram, but add a coarse 4x4 spatial luminance map.
+        // This helps distinguish silhouettes and internal layouts with similar colors.
+        val spatial = ArrayList<Float>(16)
+        val range = ((maxL - minL).coerceAtLeast(24)).toFloat() / 255f
+        for (gy in 0..3) for (gx in 0..3) {
+            var local = 0f
+            for (dy in 0..1) for (dx in 0..1) {
+                local += luminanceSamples[(gy * 2 + dy) * 8 + gx * 2 + dx]
+            }
+            local /= 4f
+            spatial.add(((local - mean.toFloat() / 255f) / range * 0.5f + 0.5f).coerceIn(0f, 1f))
+        }
+        val features = histogram.map { it / 192f } + spatial
         return Sample(kind, hash, confidence, features)
     }
 
@@ -144,19 +158,25 @@ object BoardRecognizer {
         return levels.split(",").mapNotNull { it.toIntOrNull() }.associateWith { level ->
             (prefs.getString("rat_template_$level", "") ?: "").split("|").map { sample ->
                 sample.split(",").mapNotNull { it.toFloatOrNull() }
-            }.filter { it.size == 24 }
+            }.filter { it.size == 40 }
         }.filterValues { it.isNotEmpty() }
     }
 
     private fun matchLevel(features: List<Float>, templates: Map<Int, List<List<Float>>>): Pair<Int, Float>? {
         if (templates.isEmpty()) return null
         val best = templates.flatMap { (level, samples) -> samples.map { template ->
-            var distance = 0f
+            var colorDistance = 0f
             for (i in 0 until 24) {
                 val a = features[i]; val b = template[i]
-                distance += (a - b) * (a - b) / (a + b + 0.0001f)
+                colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
             }
-            level to distance
+            var shapeDistance = 0f
+            for (i in 24 until 40) {
+                val delta = features[i] - template[i]
+                shapeDistance += delta * delta
+            }
+            // Color remains the main signal; spatial shape contributes a smaller penalty.
+            level to (colorDistance + shapeDistance * 0.5f)
         } }.minByOrNull { it.second } ?: return null
         // Conservative cutoff: uncertain visual matches remain unclassified.
         if (best.second > 0.12f) return null

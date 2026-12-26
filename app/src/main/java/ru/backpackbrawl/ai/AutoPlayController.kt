@@ -247,7 +247,7 @@ class AutoPlayController(
             val actualLevel = observed[index].level
             val expectedLevel = expected.cells[index] ?: continue
             // A merge target may be a newly seen level; all other known pieces must retain their level.
-            if (actualLevel != null && actualLevel != expectedLevel) return false
+            if (actualLevel != null && (actualLevel != expectedLevel || observed[index].confidence < MIN_LEVEL_CONFIDENCE)) return false
             if (index !in mergeIndices && actualLevel == null) return false
         }
         return true
@@ -255,7 +255,7 @@ class AutoPlayController(
 
     private fun decode(board: List<CellObservation>): BoardState? {
         if (board.size != 16 || board.any {
-                it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null)
+                it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && (it.level == null || it.confidence < MIN_LEVEL_CONFIDENCE))
             }) return null
         return BoardState(board.map {
             when (it.kind) {
@@ -272,6 +272,7 @@ class AutoPlayController(
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L
         private const val REQUIRED_STABLE_FRAMES = 3
+        private const val MIN_LEVEL_CONFIDENCE = 0.25f
         private const val AUTO_CHANNEL = "brawl_autoplay"
         private const val AUTO_NOTIFICATION = 42
         private const val STOP_REQUEST = 4201

@@ -251,8 +251,8 @@ object BoardRecognizer {
         val blueSamples = IntArray(64)
         var validSamples = 0
         for (gy in 0..7) for (gx in 0..7) {
-            val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, imageWidth - 1)
-            val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, imageHeight - 1)
+            val x = (cx + (gx - 3.5f) * w * 0.085f).toInt().coerceIn(0, imageWidth - 1)
+            val y = (cy + (gy - 3.5f) * h * 0.085f).toInt().coerceIn(0, imageHeight - 1)
             val offset = y * rowStride + x * pixelStride
             if (offset < 0 || offset + 2 >= pixels.limit()) continue
             // Read only the sampled RGBA_8888 bytes; do not copy or bitmap the full display.

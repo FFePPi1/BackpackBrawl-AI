@@ -59,7 +59,7 @@ object BoardRecognizer {
         context: Context,
         cellIndex: Int,
         level: Int,
-        observedBoard: List<CellObservation> = latestBoard
+        observedBoard: List<CellObservation> = latestSnapshot?.board ?: latestBoard
     ): Boolean {
         if (cellIndex !in 0..15 || level < 0) return false
         val cell = observedBoard.getOrNull(cellIndex) ?: return false
@@ -132,13 +132,18 @@ object BoardRecognizer {
         val selectedGame = prefs.getString("game_package", null)
         // Keep the diagnostic preview from the selected game, not from the bot screen
         // after the user returns here to inspect it.
-        if (!selectedGame.isNullOrBlank() && GameAccessibilityService.foregroundPackageName == selectedGame) {
-            try {
-                latestFrameBitmap = makeDiagnosticPreview(image)
-                latestPreviewAtMs = latestCaptureAtMs
-            } catch (error: Exception) {
-                latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
-            }
+        val isSelectedGameForeground = !selectedGame.isNullOrBlank() &&
+            GameAccessibilityService.foregroundPackageName == selectedGame
+        if (!isSelectedGameForeground) {
+            // Do not overwrite the last recognized game board with the bot/launcher screen.
+            latestCaptureError = "Кадр получен вне игры; сохранено последнее игровое поле"
+            return
+        }
+        try {
+            latestFrameBitmap = makeDiagnosticPreview(image)
+            latestPreviewAtMs = latestCaptureAtMs
+        } catch (error: Exception) {
+            latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
         }
         val raw = prefs.getString("grid_points", null) ?: return
         val pts = raw.split(";").mapNotNull { s ->

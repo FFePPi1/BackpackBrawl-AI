@@ -258,28 +258,11 @@ class AutoPlayController(
         publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
     }
 
-    /**
-     * Verify the deterministic part of the move before accepting any new training sample.
-     * Any additional occupied cells are treated as random spawns; their count is not predicted.
-     */
     private fun matchesExpectedTransition(
         expected: BoardState,
         observed: List<CellObservation>,
         mergeIndices: Set<Int>
-    ): Boolean {
-        if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
-        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
-        val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
-        if (!actualOccupied.containsAll(expectedOccupied)) return false
-        for (index in expectedOccupied) {
-            val actualLevel = observed[index].level
-            val expectedLevel = expected.cells[index] ?: continue
-            // A merge target may be a newly seen level; all other known pieces must retain their level.
-            if (actualLevel != null && (actualLevel != expectedLevel || observed[index].confidence < MIN_LEVEL_CONFIDENCE)) return false
-            if (index !in mergeIndices && actualLevel == null) return false
-        }
-        return true
-    }
+    ): Boolean = MoveTransitionVerifier.matches(expected, observed, mergeIndices, MIN_LEVEL_CONFIDENCE)
 
     private fun decode(board: List<CellObservation>): BoardState? {
         if (board.size != 16 || board.any {

@@ -11,11 +11,21 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.HandlerThread
 
 class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        captureThread = HandlerThread("BrawlFrameAnalysis").also { it.start() }
+        captureHandler = Handler(captureThread!!.looper)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createNotification()
@@ -31,7 +41,7 @@ class ScreenCaptureService : Service() {
             reader?.setOnImageAvailableListener({ r ->
                 val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try { BoardRecognizer.observe(image) } finally { image.close() }
-            }, null)
+            }, captureHandler)
         }
         return START_NOT_STICKY
     }
@@ -51,7 +61,13 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        display?.release(); reader?.close(); projection?.stop()
+        reader?.setOnImageAvailableListener(null, null)
+        display?.release()
+        reader?.close()
+        projection?.stop()
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null

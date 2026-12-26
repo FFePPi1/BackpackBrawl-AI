@@ -141,6 +141,7 @@ object BoardRecognizer {
         var maxL = 0
         val histogram = FloatArray(24)
         val luminanceSamples = FloatArray(64)
+        var validSamples = 0
         for (gy in 0..7) for (gx in 0..7) {
             val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, imageWidth - 1)
             val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, imageHeight - 1)
@@ -150,6 +151,7 @@ object BoardRecognizer {
             val red = pixels.get(offset).toInt() and 0xff
             val green = pixels.get(offset + 1).toInt() and 0xff
             val blue = pixels.get(offset + 2).toInt() and 0xff
+            validSamples++
             val l = (red * 30 + green * 59 + blue * 11) / 100
             luminanceSamples[gy * 8 + gx] = l / 255f
             sum += l
@@ -158,6 +160,10 @@ object BoardRecognizer {
             histogram[(red * 8 / 256).coerceIn(0,7)]++
             histogram[8 + (green * 8 / 256).coerceIn(0,7)]++
             histogram[16 + (blue * 8 / 256).coerceIn(0,7)]++
+        }
+        if (validSamples != 64) {
+            val unknownFeatures = List(40) { 0f }
+            return Sample(CellKind.UNKNOWN, fingerprint(CellKind.UNKNOWN, unknownFeatures), 0f, unknownFeatures)
         }
         val mean = sum / 64.0
         val variance = (sumSq / 64.0) - mean * mean

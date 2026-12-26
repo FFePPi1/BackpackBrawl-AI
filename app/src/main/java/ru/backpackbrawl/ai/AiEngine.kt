@@ -17,7 +17,7 @@ class AiEngine(context: Context) {
         val scores = directions.indices.map { i -> (history.getOrNull(i) ?: 0f) }
         // Until enough labelled outcomes exist, rotate choices to collect experience instead of pretending to know the best move.
         val seen = prefs.getInt("decision_count",0)
-        val selected = if (seen < 12) directions[seen % 4] else directions.indices.maxBy { scores[it] }
+        val selected = if (seen < 12) directions[seen % 4] else directions[directions.indices.maxBy { scores[it] }]
         prefs.edit().putInt("decision_count",seen+1).apply()
         return selected
     }

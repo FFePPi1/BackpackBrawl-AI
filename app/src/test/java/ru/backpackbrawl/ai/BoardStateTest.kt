@@ -30,6 +30,22 @@ class BoardStateTest {
         assertNull(result.board[1,0])
     }
 
+    @Test fun rightSwipeTracksTheActualMergeDestination() {
+        val board = BoardState(listOf(0,0,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val result = board.move(MoveDirection.RIGHT)
+        assertEquals(1, result.merges)
+        assertEquals(3, result.mergedIndices.single())
+        assertEquals(1, result.board[0,3])
+    }
+
+    @Test fun downSwipeTracksTheActualMergeDestination() {
+        val board = BoardState(listOf(null,null,null,null, null,null,null,null, 6,null,null,null, 6,null,null,null))
+        val result = board.move(MoveDirection.DOWN)
+        assertEquals(1, result.merges)
+        assertEquals(12, result.mergedIndices.single())
+        assertEquals(7, result.board[3,0])
+    }
+
     @Test fun fullBoardStillChecksAllDirections() {
         val board = BoardState(listOf(0,0,2,3, 3,2,1,0, 0,1,2,3, 3,2,1,0))
         assertTrue(board.isFull())

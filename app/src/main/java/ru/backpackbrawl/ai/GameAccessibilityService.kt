@@ -54,10 +54,10 @@ class GameAccessibilityService : AccessibilityService() {
         dispatchGesture(g, null, null)
     }
 
-    fun swipe(direction: String, duration: Long = 220L) {
-        val raw = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).getString("grid_points", null) ?: return
+    fun swipe(direction: String, duration: Long = 220L): Boolean {
+        val raw = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).getString("grid_points", null) ?: return false
         val pts = raw.split(";").mapNotNull { s -> s.split(",").takeIf { it.size == 2 }?.let { it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } } } }
-        if (pts.size != 16) return
+        if (pts.size != 16 || direction !in setOf("LEFT", "RIGHT", "UP", "DOWN")) return false
         val left = pts.minOf { it.first }; val right = pts.maxOf { it.first }
         val top = pts.minOf { it.second }; val bottom = pts.maxOf { it.second }
         val cx = (left + right) / 2f; val cy = (top + bottom) / 2f
@@ -69,7 +69,8 @@ class GameAccessibilityService : AccessibilityService() {
             else -> floatArrayOf(cx,cy-insetY,cx,cy+insetY)
         }
         val path = Path().apply { moveTo(sx,sy); lineTo(ex,ey) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,duration)).build(),null,null)
+        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,duration)).build()
+        return dispatchGesture(gesture, null, null)
     }
 
     override fun onDestroy() { removeOverlay(); instance = null; super.onDestroy() }

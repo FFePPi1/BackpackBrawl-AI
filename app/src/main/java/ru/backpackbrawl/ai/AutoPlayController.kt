@@ -109,7 +109,11 @@ class AutoPlayController(
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Остановить", stopPending)
             .build()
-        manager.notify(AUTO_NOTIFICATION, notification)
+        try {
+            manager.notify(AUTO_NOTIFICATION, notification)
+        } catch (_: SecurityException) {
+            publishStatus("Автоигра запущена, но Android не разрешил уведомление остановки. Остановить можно кнопкой в приложении.")
+        }
     }
 
     private fun hideRunningNotification() {

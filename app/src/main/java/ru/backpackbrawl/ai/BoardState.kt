@@ -121,3 +121,32 @@ object MovePlanner {
             smoothnessPenalty - monotonicPenalty * 45L
     }
 }
+
+/**
+ * Validates the deterministic board after a swipe. At most one additional
+ * occupied cell is allowed for the game's post-move spawn. Unknown levels are
+ * tolerated only at predicted merge destinations so they can be learned safely.
+ */
+internal object MoveTransitionVerifier {
+    fun matches(
+        expected: BoardState,
+        observed: List<CellObservation>,
+        mergeIndices: Set<Int>,
+        minimumConfidence: Float = 0.25f
+    ): Boolean {
+        if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
+        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
+        val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
+        if (!actualOccupied.containsAll(expectedOccupied)) return false
+        if ((actualOccupied - expectedOccupied).size > 1) return false
+
+        for (index in expectedOccupied) {
+            val actual = observed[index]
+            val expectedLevel = expected.cells[index] ?: continue
+            if (index in mergeIndices && actual.level == null) continue
+            if (actual.level != expectedLevel || actual.confidence < minimumConfidence) return false
+        }
+        return true
+    }
+}
+

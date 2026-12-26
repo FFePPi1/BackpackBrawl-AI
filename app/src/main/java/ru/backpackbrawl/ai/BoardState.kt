@@ -149,39 +149,3 @@ internal object MoveTransitionVerifier {
         return true
     }
 }
-
-
-
-/**
- * Checks the deterministic board produced by a swipe before any online learning.
- * Additional occupied cells may be random spawns; every deterministic tile must
- * remain at its expected destination and retain its expected level.
- */
-object BoardTransitionVerifier {
-    fun matches(
-        expected: BoardState,
-        observed: List<CellObservation>,
-        mergeIndices: Set<Int>,
-        minimumConfidence: Float = 0.25f
-    ): Boolean {
-        if (observed.size != 16 || mergeIndices.any { it !in 0..15 }) return false
-        if (observed.any { it.kind == CellKind.UNKNOWN }) return false
-
-        val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
-        if (!expectedOccupied.containsAll(mergeIndices)) return false
-        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
-        if (!actualOccupied.containsAll(expectedOccupied)) return false
-
-        for (index in expectedOccupied) {
-            val expectedLevel = expected.cells[index] ?: return false
-            val cell = observed[index]
-            if (cell.kind != CellKind.OCCUPIED) return false
-            if (cell.level == null) {
-                if (index !in mergeIndices) return false
-            } else if (cell.level != expectedLevel || cell.confidence < minimumConfidence) {
-                return false
-            }
-        }
-        return true
-    }
-}

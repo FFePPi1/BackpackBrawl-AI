@@ -17,6 +17,7 @@ class BoardStateTest {
         val result = board.move(MoveDirection.LEFT)
         assertEquals(2, result.merges)
         assertEquals(listOf(8,8,null,null), result.board.cells.take(4))
+        assertEquals(listOf(0,1), result.mergedIndices)
     }
 
     @Test fun verticalMovesAndMergesUseTheSameRules() {
@@ -25,6 +26,7 @@ class BoardStateTest {
         assertTrue(result.changed)
         assertEquals(1, result.merges)
         assertEquals(4, result.board[0,0])
+        assertEquals(listOf(0), result.mergedIndices)
         assertNull(result.board[1,0])
     }
 

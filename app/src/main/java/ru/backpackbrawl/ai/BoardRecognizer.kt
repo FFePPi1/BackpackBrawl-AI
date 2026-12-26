@@ -76,10 +76,10 @@ object BoardRecognizer {
             if (sample !in savedSamples) {
                 val updatedSamples = (savedSamples + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
                 prefs.edit().putString(key, updatedSamples.joinToString("|")).apply()
+                learned++
             }
             levels.add(level.toString())
             updates[index] = level
-            learned++
         }
         prefs.edit().putString("rat_template_levels", levels.sorted().joinToString(",")).apply()
         if (updates.isNotEmpty()) {

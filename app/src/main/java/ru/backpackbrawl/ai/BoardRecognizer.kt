@@ -18,6 +18,7 @@ data class CellObservation(
 )
 
 object BoardRecognizer {
+    private const val MAX_SAMPLES_PER_LEVEL = 12
     private val frames = AtomicLong(0)
     @Volatile var latestFingerprint: List<Long> = emptyList()
         private set
@@ -39,7 +40,8 @@ object BoardRecognizer {
         val key = "rat_template_$level"
         val previous = prefs.getString(key, "") ?: ""
         val sample = cell.features.joinToString(",")
-        val combined = if (previous.isBlank()) sample else "$previous|$sample"
+        val savedSamples = previous.split("|").filter { it.isNotBlank() && it != sample }.takeLast(MAX_SAMPLES_PER_LEVEL - 1) + sample
+        val combined = savedSamples.joinToString("|")
         prefs.edit()
             .putString(key, combined)
             .putString("rat_template_levels", levels.sorted().joinToString(","))
@@ -70,9 +72,10 @@ object BoardRecognizer {
             val sample = cell.features.joinToString(",")
             val previous = prefs.getString(key, "") ?: ""
             // Avoid storing the same frame repeatedly as multiple identical templates.
-            val alreadyPresent = previous.split("|").any { it == sample }
-            if (!alreadyPresent) {
-                prefs.edit().putString(key, if (previous.isBlank()) sample else "$previous|$sample").apply()
+            val savedSamples = previous.split("|").filter { it.isNotBlank() }
+            if (sample !in savedSamples) {
+                val updatedSamples = (savedSamples + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
+                prefs.edit().putString(key, updatedSamples.joinToString("|")).apply()
             }
             levels.add(level.toString())
             updates[index] = level

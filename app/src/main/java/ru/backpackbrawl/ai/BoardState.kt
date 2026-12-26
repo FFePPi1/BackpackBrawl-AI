@@ -135,9 +135,12 @@ internal object MoveTransitionVerifier {
         minimumConfidence: Float = 0.25f
     ): Boolean {
         if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
-        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
         val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
+        // A merge destination must be one of the deterministic occupied cells.
+        if (mergeIndices.any { it !in expectedOccupied }) return false
+        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
         if (!actualOccupied.containsAll(expectedOccupied)) return false
+        // The game adds at most one random piece after a successful swipe.
         if ((actualOccupied - expectedOccupied).size > 1) return false
 
         for (index in expectedOccupied) {

@@ -13,6 +13,9 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.content.Intent
 
 class GameAccessibilityService : AccessibilityService() {
     companion object {
@@ -29,6 +32,23 @@ class GameAccessibilityService : AccessibilityService() {
         if (!packageName.isNullOrBlank()) foregroundPackageName = packageName
     }
     override fun onInterrupt() {}
+
+    /** Opens the selected game first, then displays calibration over the game. */
+    fun launchGameAndBeginCalibration(gamePackage: String): Boolean {
+        val launchIntent = packageManager.getLaunchIntentForPackage(gamePackage) ?: return false
+        removeOverlay()
+        points.clear()
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return try {
+            startActivity(launchIntent)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (instance === this) beginCalibration()
+            }, 1400L)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun beginCalibration() {
         if (overlay != null) return
@@ -129,7 +149,11 @@ class GameAccessibilityService : AccessibilityService() {
             }
             c.drawText(heading, 30f, 70f, paint)
             paint.textSize = 28f
-            c.drawText("Нажимай центры: слева направо, сверху вниз",30f,112f,paint)
+            c.drawText("Нажимай центры поля: слева направо, сверху вниз",30f,112f,paint)
+            if (!complete && !error) {
+                paint.textSize = 23f
+                c.drawText("Касания передаются в игру", 30f, 148f, paint)
+            }
             paint.color = 0xFFFFD54F.toInt()
             paint.strokeWidth = 3f
             markers.forEachIndexed { index, point ->

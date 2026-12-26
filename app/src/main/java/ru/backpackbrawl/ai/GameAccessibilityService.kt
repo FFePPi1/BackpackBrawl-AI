@@ -10,6 +10,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import android.view.accessibility.AccessibilityEvent
 import android.content.Context
 import android.os.Build
@@ -23,6 +27,7 @@ class GameAccessibilityService : AccessibilityService() {
         @Volatile var foregroundPackageName: String? = null
     }
     private var overlay: CalibrationView? = null
+    private var controlPanel: View? = null
     private var wm: WindowManager? = null
     private val points = mutableListOf<Pair<Float,Float>>()
     @Volatile private var forwardingCalibrationTap = false
@@ -67,8 +72,8 @@ class GameAccessibilityService : AccessibilityService() {
 
     /** Bring the selected game to the foreground without showing calibration again. */
     fun launchGameForAutoplay(gamePackage: String): Boolean {
+        if (currentForegroundPackage() == gamePackage) return true
         val launchIntent = packageManager.getLaunchIntentForPackage(gamePackage) ?: return false
-        removeOverlay()
         launchIntent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
@@ -105,13 +110,16 @@ class GameAccessibilityService : AccessibilityService() {
             if (points.size >= 16) {
                 if (isValidGridCalibration(points)) {
                     overlay?.showComplete()
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        removeOverlay()
+                        showControlPanel()
+                    }, 1100L)
                 } else {
                     points.clear()
                     getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
                         .remove("grid_points").putInt("calibration_count", 0).apply()
                     overlay?.showError()
                 }
-                overlay?.postDelayed({ removeOverlay() }, 1800)
             } else overlay?.invalidate()
         }, { forwardingCalibrationTap })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -142,6 +150,89 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     private fun removeOverlay() { try { overlay?.let { wm?.removeView(it) } } catch (_: Exception) {}; overlay = null }
+
+    fun showControlPanel() {
+        if (controlPanel != null || wm == null) return
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+            setBackgroundColor(0xDD20252B.toInt())
+        }
+        val handle = TextView(this).apply {
+            text = "≡ AI"; textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(7), dp(8), dp(9), dp(8))
+        }
+        fun button(label: String, action: () -> Unit) = Button(this).apply {
+            text = label; textSize = 11f; isAllCaps = false
+            minWidth = dp(42); minimumWidth = dp(42)
+            setPadding(dp(3), 0, dp(3), 0)
+            setOnClickListener { action() }
+        }
+        val start = button("▶") {
+            val capture = ScreenCaptureService.instance
+            if (capture == null) Toast.makeText(this, "Сначала запусти захват экрана", Toast.LENGTH_SHORT).show()
+            else capture.startAutoplay()
+        }
+        start.contentDescription = "Запустить автоигру"
+        val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }
+        stop.contentDescription = "Остановить автоигру"
+        val info = button("4×4") {
+            val cells = BoardRecognizer.latestBoard
+            val summary = if (cells.size != 16) "Поле ещё не распознано" else
+                "Пусто: ${cells.count { it.kind == CellKind.EMPTY }} • Крысы: ${cells.count { it.kind == CellKind.OCCUPIED }} • Неясно: ${cells.count { it.kind == CellKind.UNKNOWN }} • Уровни: ${cells.count { it.level != null }}"
+            Toast.makeText(this, summary, Toast.LENGTH_LONG).show()
+        }
+        info.contentDescription = "Диагностика поля"
+        val hide = button("—") {
+            removeControlPanel()
+            val mini = LinearLayout(this).apply {
+                setPadding(dp(5), dp(3), dp(5), dp(3))
+                setBackgroundColor(0xDD20252B.toInt())
+            }
+            val expand = button("AI ▸") { removeControlPanel(); showControlPanel() }
+            mini.addView(expand)
+            addControlPanelView(mini, dp(6), dp(42))
+        }
+        hide.contentDescription = "Свернуть панель"
+        panel.addView(handle); panel.addView(start); panel.addView(stop); panel.addView(info); panel.addView(hide)
+        handle.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                val lp = panel.layoutParams as? WindowManager.LayoutParams ?: return false
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY; return true }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = sx + (e.rawX - tx).toInt()
+                        lp.y = sy + (e.rawY - ty).toInt()
+                        try { wm?.updateViewLayout(panel, lp) } catch (_: Exception) { }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> return true
+                }
+                return false
+            }
+        })
+        addControlPanelView(panel, dp(6), dp(42))
+    }
+
+    private fun addControlPanelView(view: View, x: Int, y: Int) {
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x; this.y = y }
+        try { wm?.addView(view, lp); controlPanel = view } catch (_: Exception) { controlPanel = null }
+    }
+
+    fun removeControlPanel() {
+        try { controlPanel?.let { wm?.removeView(it) } } catch (_: Exception) { }
+        controlPanel = null
+    }
+
     private fun tap(x: Float, y: Float) {
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 70)).build()
@@ -178,6 +269,7 @@ class GameAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         removeOverlay()
+        removeControlPanel()
         instance = null
         foregroundPackageName = null
         super.onDestroy()

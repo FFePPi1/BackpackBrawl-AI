@@ -51,6 +51,19 @@ class GameAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Bring the selected game to the foreground without showing calibration again. */
+    fun launchGameForAutoplay(gamePackage: String): Boolean {
+        val launchIntent = packageManager.getLaunchIntentForPackage(gamePackage) ?: return false
+        removeOverlay()
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return try {
+            startActivity(launchIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun beginCalibration() {
         if (overlay != null) return
         points.clear()

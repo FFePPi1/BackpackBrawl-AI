@@ -1,0 +1,76 @@
+package ru.backpackbrawl.ai
+
+/**
+ * Pure 4x4 game model. null = empty; non-negative Int = rat evolution stage.
+ * There is deliberately no maximum stage.
+ */
+data class BoardState(val cells: List<Int?>) {
+    init { require(cells.size == 16) { "A board must contain exactly 16 cells" } }
+
+    operator fun get(row: Int, col: Int): Int? = cells[row * 4 + col]
+    fun isFull(): Boolean = cells.none { it == null }
+    fun highestLevel(): Int = cells.filterNotNull().maxOrNull() ?: -1
+    fun emptyCount(): Int = cells.count { it == null }
+
+    fun move(direction: MoveDirection): MoveResult {
+        val output = MutableList<Int?>(16) { null }
+        var mergeCount = 0
+        for (line in 0 until 4) {
+            val indices = when (direction) {
+                MoveDirection.LEFT -> (0..3).map { line * 4 + it }
+                MoveDirection.RIGHT -> (3 downTo 0).map { line * 4 + it }
+                MoveDirection.UP -> (0..3).map { it * 4 + line }
+                MoveDirection.DOWN -> (3 downTo 0).map { it * 4 + line }
+            }
+            val packed = indices.mapNotNull { cells[it] }
+            val merged = ArrayList<Int>()
+            var i = 0
+            while (i < packed.size) {
+                if (i + 1 < packed.size && packed[i] == packed[i + 1]) {
+                    // One merge per tile per swipe; newly created tile cannot merge again in this same swipe.
+                    merged.add(packed[i] + 1)
+                    mergeCount++
+                    i += 2
+                } else {
+                    merged.add(packed[i])
+                    i++
+                }
+            }
+            merged.forEachIndexed { pos, value -> output[indices[pos]] = value }
+        }
+        val next = BoardState(output)
+        return MoveResult(next, next.cells != cells, mergeCount)
+    }
+
+    fun legalMoves(): List<MoveDirection> = MoveDirection.values().filter { move(it).changed }
+}
+
+enum class MoveDirection { LEFT, RIGHT, UP, DOWN }
+data class MoveResult(val board: BoardState, val changed: Boolean, val merges: Int)
+data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val score: Long)
+
+object MovePlanner {
+    /** Evaluates every direction, including on a completely full board. */
+    fun bestMove(board: BoardState): PlannedMove? {
+        return MoveDirection.values().mapNotNull { direction ->
+            val result = board.move(direction)
+            if (!result.changed) null else PlannedMove(direction, result, evaluate(result))
+        }.maxByOrNull { it.score }
+    }
+
+    private fun evaluate(result: MoveResult): Long {
+        val b = result.board
+        val max = b.highestLevel().coerceAtLeast(0)
+        val mergeReward = result.merges.toLong() * 100_000L
+        val spaceReward = b.emptyCount().toLong() * 2_000L
+        val levelReward = max.toLong() * 500L
+        // Reward equal-level neighbours to keep future merges available.
+        var adjacency = 0L
+        for (r in 0..3) for (c in 0..3) {
+            val v = b[r, c] ?: continue
+            if (c < 3 && b[r, c + 1] == v) adjacency += 120L
+            if (r < 3 && b[r + 1, c] == v) adjacency += 120L
+        }
+        return mergeReward + spaceReward + levelReward + adjacency
+    }
+}

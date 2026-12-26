@@ -1,6 +1,7 @@
 name: Android APK
 on:
-  workflow_dispatch:
+  push:
+    branches: [ main ]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,12 +20,10 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            mkdir -p app/build/stable-signing
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/build/stable-signing/backpackbrawl-upload.jks
-          else
-            echo "::warning::Stable signing secret is not configured; this APK will use the temporary debug key."
-          fi
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "::error::Missing ANDROID_KEYSTORE_BASE64"; exit 1; }
+          mkdir -p app/build/stable-signing
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/build/stable-signing/backpackbrawl-upload.jks
+          test -s app/build/stable-signing/backpackbrawl-upload.jks || { echo "::error::Keystore decode failed"; exit 1; }
       - name: Build debug APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

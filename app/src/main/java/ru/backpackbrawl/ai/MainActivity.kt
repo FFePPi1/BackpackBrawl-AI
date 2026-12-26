@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -18,6 +19,8 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private val projectionRequest = 4102
     private lateinit var status: TextView
+    private lateinit var cellInput: EditText
+    private lateinit var levelInput: EditText
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,7 +30,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(28, 36, 28, 24)
         }
-        status = TextView(this).apply { textSize = 16f; text = "Backpack Brawl AI • прототип 0.1.0"; setPadding(0,0,0,24) }
+        status = TextView(this).apply { textSize = 16f; text = "Backpack Brawl AI • прототип 0.2.0"; setPadding(0,0,0,24) }
         root.addView(status)
         addButton(root, "1. Разрешение специальных возможностей") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -58,26 +61,57 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else toast("Разрешение наложения уже выдано")
         }
-        addButton(root, "Диагностика поля 4×4") {
-            val board = BoardRecognizer.latestBoard
-            if (board.size != 16) {
-                status.text = "Поле пока не распознано. Проверь захват экрана и калибровку."
-            } else {
-                val symbols = board.map { cell -> when (cell.kind) {
-                    CellKind.EMPTY -> "·"
-                    CellKind.OCCUPIED -> "К"
-                    CellKind.UNKNOWN -> "?"
-                } }
-                val rows = (0..3).joinToString("\\n") { r ->
-                    symbols.subList(r * 4, r * 4 + 4).joinToString(" ")
-                }
-                status.text = rows + "\\nПусто: ${board.count { it.kind == CellKind.EMPTY }} • Крысы: ${board.count { it.kind == CellKind.OCCUPIED }} • Неясно: ${board.count { it.kind == CellKind.UNKNOWN }}"
-            }
+        addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
+
+        val trainingTitle = TextView(this).apply {
+            text = "Обучение распознавания крыс"
+            textSize = 18f
+            setPadding(0, 22, 0, 8)
+        }
+        root.addView(trainingTitle)
+        cellInput = EditText(this).apply {
+            hint = "Номер клетки 1–16"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        levelInput = EditText(this).apply {
+            hint = "Уровень крысы (начиная с 0)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        root.addView(cellInput)
+        root.addView(levelInput)
+        addButton(root, "Запомнить образец выбранной крысы") {
+            val cell = cellInput.text.toString().toIntOrNull()?.minus(1)
+            val level = levelInput.text.toString().toIntOrNull()
+            if (cell == null || level == null || cell !in 0..15) {
+                toast("Укажи клетку от 1 до 16 и уровень от 0")
+            } else if (BoardRecognizer.saveCurrentCellTemplate(this, cell, level)) {
+                toast("Образец уровня $level сохранён. Добавь ещё образцы этого уровня и других уровней.")
+                showBoardDiagnostics()
+            } else toast("Не удалось сохранить: сначала запусти захват и дождись распознавания занятой клетки")
         }
         addButton(root, "Статус ИИ") {
-            status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Опыт: ${prefs.getInt("games_seen",0)} партий"
+            status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }} • Кадров: ${prefs.getLong("frames_seen",0)}"
         }
         setContentView(root)
+    }
+
+    private fun showBoardDiagnostics() {
+        val board = BoardRecognizer.latestBoard
+        if (board.size != 16) {
+            status.text = "Поле пока не распознано. Проверь захват экрана и калибровку."
+            return
+        }
+        val symbols = board.map { cell -> when (cell.kind) {
+            CellKind.EMPTY -> "·"
+            CellKind.OCCUPIED -> cell.level?.let { "К$it" } ?: "К?"
+            CellKind.UNKNOWN -> "?"
+        } }
+        val rows = (0..3).joinToString("\n") { r ->
+            symbols.subList(r * 4, r * 4 + 4).joinToString(" ")
+        }
+        status.text = rows + "\nПусто: ${board.count { it.kind == CellKind.EMPTY }} • Крысы: ${board.count { it.kind == CellKind.OCCUPIED }} • Уровни: ${board.count { it.level != null }} • Неясно: ${board.count { it.kind == CellKind.UNKNOWN }}"
     }
 
     private fun addButton(root: LinearLayout, title: String, action: () -> Unit) {

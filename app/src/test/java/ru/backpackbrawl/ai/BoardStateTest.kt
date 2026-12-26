@@ -115,6 +115,29 @@ class BoardStateTest {
         assertEquals(high + 1, result.board[0,0])
     }
 
+    @Test fun plannerReturnsOnlyLegalMovesAcrossRandomBoards() {
+        val random = kotlin.random.Random(20261226)
+        repeat(500) {
+            val board = BoardState(List(16) {
+                if (random.nextInt(4) == 0) null else random.nextInt(0, 12)
+            })
+            val legal = board.legalMoves()
+            val plan = MovePlanner.bestMove(board)
+            if (legal.isEmpty()) {
+                assertNull(plan)
+            } else {
+                assertNotNull(plan)
+                assertTrue(legal.contains(plan!!.direction))
+                assertEquals(board.move(plan.direction), plan.result)
+            }
+            for (direction in MoveDirection.values()) {
+                val result = board.move(direction)
+                assertEquals(result.merges, result.mergedIndices.size)
+                assertTrue(result.mergedIndices.all { it in 0..15 })
+            }
+        }
+    }
+
     @Test fun unchangedSwipeIsNotReportedAsLegal() {
         val board = BoardState(listOf(0,1,2,3, 4,5,6,7, 8,9,10,11, 12,13,14,15))
         assertFalse(board.move(MoveDirection.LEFT).changed)

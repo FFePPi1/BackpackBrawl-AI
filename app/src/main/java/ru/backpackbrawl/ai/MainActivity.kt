@@ -101,6 +101,13 @@ class MainActivity : Activity() {
                 }
             }
         }
+        addButton(root, "4. Перейти в игру с панелью бота") {
+            val gamePackage = prefs.getString("game_package", null)
+            val service = GameAccessibilityService.instance
+            if (gamePackage.isNullOrBlank()) toast("Сначала выбери Backpack Brawl")
+            else if (service == null) toast("Сначала включи службу специальных возможностей")
+            else if (!service.launchGameWithControlPanel(gamePackage)) toast("Не удалось открыть игру")
+        }
         addButton(root, "Проверить калибровку") {
             val count = prefs.getInt("calibration_count", 0)
             status.text = "Сохранено точек: $count / 16"

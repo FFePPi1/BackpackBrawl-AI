@@ -21,7 +21,6 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
@@ -30,8 +29,6 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private val projectionRequest = 4102
     private lateinit var status: TextView
-    private lateinit var cellInput: EditText
-    private lateinit var levelInput: EditText
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
     private data class LaunchableApp(val label: String, val packageName: String)
 
@@ -134,34 +131,12 @@ class MainActivity : Activity() {
             status.text = prefs.getString("autoplay_status", "Автоигра остановлена.")
         }
 
-        val trainingTitle = TextView(this).apply {
-            text = "Обучение распознавания крыс"
-            textSize = 18f
+        val automaticLearning = TextView(this).apply {
+            text = "Распознавание крыс и уровней выполняется автоматически по игровым кадрам и подтверждённым слияниям. Ручное обучение не требуется."
+            textSize = 14f
             setPadding(0, 22, 0, 8)
         }
-        root.addView(trainingTitle)
-        cellInput = EditText(this).apply {
-            hint = "Номер клетки 1–16"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true)
-        }
-        levelInput = EditText(this).apply {
-            hint = "Уровень крысы (начиная с 0)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true)
-        }
-        root.addView(cellInput)
-        root.addView(levelInput)
-        addButton(root, "Запомнить образец выбранной крысы") {
-            val cell = cellInput.text.toString().toIntOrNull()?.minus(1)
-            val level = levelInput.text.toString().toIntOrNull()
-            if (cell == null || level == null || cell !in 0..15) {
-                toast("Укажи клетку от 1 до 16 и уровень от 0")
-            } else if (BoardRecognizer.saveCurrentCellTemplate(this, cell, level)) {
-                toast("Образец уровня $level сохранён. Добавь ещё образцы этого уровня и других уровней.")
-                showBoardDiagnostics()
-            } else toast("Не удалось сохранить: сначала запусти захват и дождись распознавания занятой клетки")
-        }
+        root.addView(automaticLearning)
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
             val lastFrameAge = if (BoardRecognizer.latestCaptureAtMs > 0L)

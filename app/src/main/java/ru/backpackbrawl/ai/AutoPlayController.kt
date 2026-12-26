@@ -58,13 +58,14 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
             return
         }
-        targetGamePackage = selectedGamePackage
         val initialSnapshot = BoardRecognizer.latestSnapshot
         if (initialSnapshot == null || System.currentTimeMillis() - initialSnapshot.capturedAtMs > FRAME_STALE_MS) {
             publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
             return
         }
-        // The start button is pressed inside this app; force a safe baseline and wait for an external package event.
+        // Freeze the selected package for this session. The picker cannot redirect active swipes.
+        targetGamePackage = selectedGamePackage
+        // The start button is pressed inside this app; wait for the selected package.
         GameAccessibilityService.foregroundPackageName = appContext.packageName
         running = true
         stableFingerprint = emptyList()

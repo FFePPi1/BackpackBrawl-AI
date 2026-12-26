@@ -32,8 +32,12 @@ object BoardRecognizer {
         val levels = prefs.getString("rat_template_levels", "")!!.split(",")
             .filter { it.isNotBlank() }.toMutableSet()
         levels.add(level.toString())
+        val key = "rat_template_$level"
+        val previous = prefs.getString(key, "") ?: ""
+        val sample = cell.features.joinToString(",")
+        val combined = if (previous.isBlank()) sample else "$previous|$sample"
         prefs.edit()
-            .putString("rat_template_$level", cell.features.joinToString(","))
+            .putString(key, combined)
             .putString("rat_template_levels", levels.sorted().joinToString(","))
             .apply()
         latestBoard = latestBoard.map { observation ->
@@ -135,23 +139,25 @@ object BoardRecognizer {
         return Sample(kind, hash, confidence, features)
     }
 
-    private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<Float>> {
+    private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
         val levels = prefs.getString("rat_template_levels", "") ?: ""
         return levels.split(",").mapNotNull { it.toIntOrNull() }.associateWith { level ->
-            (prefs.getString("rat_template_$level", "") ?: "").split(",").mapNotNull { it.toFloatOrNull() }
-        }.filterValues { it.size == 24 }
+            (prefs.getString("rat_template_$level", "") ?: "").split("|").map { sample ->
+                sample.split(",").mapNotNull { it.toFloatOrNull() }
+            }.filter { it.size == 24 }
+        }.filterValues { it.isNotEmpty() }
     }
 
-    private fun matchLevel(features: List<Float>, templates: Map<Int, List<Float>>): Pair<Int, Float>? {
+    private fun matchLevel(features: List<Float>, templates: Map<Int, List<List<Float>>>): Pair<Int, Float>? {
         if (templates.isEmpty()) return null
-        val best = templates.map { (level, template) ->
+        val best = templates.flatMap { (level, samples) -> samples.map { template ->
             var distance = 0f
             for (i in 0 until 24) {
                 val a = features[i]; val b = template[i]
                 distance += (a - b) * (a - b) / (a + b + 0.0001f)
             }
             level to distance
-        }.minByOrNull { it.second } ?: return null
+        } }.minByOrNull { it.second } ?: return null
         // Conservative cutoff: uncertain visual matches remain unclassified.
         if (best.second > 0.12f) return null
         return best.first to (1f - best.second / 0.12f).coerceIn(0f, 1f)

@@ -58,6 +58,22 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else toast("Разрешение наложения уже выдано")
         }
+        addButton(root, "Диагностика поля 4×4") {
+            val board = BoardRecognizer.latestBoard
+            if (board.size != 16) {
+                status.text = "Поле пока не распознано. Проверь захват экрана и калибровку."
+            } else {
+                val symbols = board.map { cell -> when (cell.kind) {
+                    CellKind.EMPTY -> "·"
+                    CellKind.OCCUPIED -> "К"
+                    CellKind.UNKNOWN -> "?"
+                } }
+                val rows = (0..3).joinToString("\\n") { r ->
+                    symbols.subList(r * 4, r * 4 + 4).joinToString(" ")
+                }
+                status.text = rows + "\\nПусто: ${board.count { it.kind == CellKind.EMPTY }} • Крысы: ${board.count { it.kind == CellKind.OCCUPIED }} • Неясно: ${board.count { it.kind == CellKind.UNKNOWN }}"
+            }
+        }
         addButton(root, "Статус ИИ") {
             status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Опыт: ${prefs.getInt("games_seen",0)} партий"
         }

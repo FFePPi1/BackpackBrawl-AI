@@ -52,6 +52,11 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: включи службу специальных возможностей.")
             return
         }
+        val selectedGamePackage = prefs.getString("game_package", null)
+        if (selectedGamePackage.isNullOrBlank()) {
+            publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
+            return
+        }
         val initialSnapshot = BoardRecognizer.latestSnapshot
         if (initialSnapshot == null || System.currentTimeMillis() - initialSnapshot.capturedAtMs > FRAME_STALE_MS) {
             publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
@@ -132,16 +137,13 @@ class AutoPlayController(
             return
         }
         val foreground = GameAccessibilityService.foregroundPackageName
-        val systemSurface = foreground?.let {
-            it.contains("systemui", ignoreCase = true) ||
-                it.contains("launcher", ignoreCase = true) ||
-                it.contains("permissioncontroller", ignoreCase = true)
-        } ?: true
-        if (foreground.isNullOrBlank() || foreground == appContext.packageName || systemSurface) {
+        val selectedGamePackage = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+            .getString("game_package", null)
+        if (selectedGamePackage.isNullOrBlank() || foreground != selectedGamePackage) {
             if (System.currentTimeMillis() > foregroundDeadline) {
-                stop("Автоигра остановлена: не обнаружено открытое игровое приложение. Открой игру и запусти автоигру снова.")
+                stop("Автоигра остановлена: выбранное игровое приложение не на переднем плане. Открой Backpack Brawl и запусти автоигру снова.")
             } else {
-                publishStatus("Переключись в игру. Пока другое приложение не подтверждено, свайпы не отправляются.")
+                publishStatus("Ожидаю выбранную игру Backpack Brawl. В другие приложения свайпы не отправляются.")
             }
             return
         }

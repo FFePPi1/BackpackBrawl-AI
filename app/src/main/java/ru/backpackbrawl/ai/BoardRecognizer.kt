@@ -33,8 +33,8 @@ object BoardRecognizer {
         }
         bmp.setPixels(pixels,0,image.width,0,0,image.width,image.height)
         val xs = pts.map { it.first }; val ys = pts.map { it.second }
-        val cellW = ((xs.max()-xs.min())/4f).coerceAtLeast(1f)
-        val cellH = ((ys.max()-ys.min())/4f).coerceAtLeast(1f)
+        val cellW = ((xs.max()-xs.min())/3f).coerceAtLeast(1f)
+        val cellH = ((ys.max()-ys.min())/3f).coerceAtLeast(1f)
         latestFingerprint = pts.map { (x,y) -> fingerprint(bmp,x,y,cellW,cellH) }
         frames.incrementAndGet()
         prefsContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit().putLong("frames_seen",frames.get()).apply()

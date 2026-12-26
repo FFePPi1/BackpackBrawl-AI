@@ -2,6 +2,8 @@ package ru.backpackbrawl.ai
 
 import android.media.Image
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import java.util.concurrent.atomic.AtomicLong
 import java.nio.ByteBuffer
 
@@ -25,6 +27,19 @@ data class BoardSnapshot(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private val frames = AtomicLong(0)
+    private val captures = AtomicLong(0)
+    @Volatile var latestFrameBitmap: Bitmap? = null
+        private set
+    @Volatile var latestCaptureAtMs: Long = 0L
+        private set
+    @Volatile var latestCaptureWidth: Int = 0
+        private set
+    @Volatile var latestCaptureHeight: Int = 0
+        private set
+    @Volatile var latestCaptureError: String = "Кадры ещё не поступали"
+        private set
+    @Volatile var latestCaptureCount: Long = 0L
+        private set
     private val emptyCandidateFingerprints = LongArray(16)
     private val emptyCandidateFrames = IntArray(16)
     @Volatile var latestFingerprint: List<Long> = emptyList()
@@ -98,7 +113,20 @@ object BoardRecognizer {
     }
 
     fun observe(image: Image) {
-        val ctx = AppContext.instance ?: return
+        latestCaptureCount = captures.incrementAndGet()
+        latestCaptureAtMs = System.currentTimeMillis()
+        latestCaptureWidth = image.width
+        latestCaptureHeight = image.height
+        latestCaptureError = "Кадр получен"
+        try {
+            latestFrameBitmap = makeDiagnosticPreview(image)
+        } catch (error: Exception) {
+            latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
+        }
+        val ctx = AppContext.instance ?: run {
+            latestCaptureError = "Кадр есть, но AppContext недоступен"
+            return
+        }
         val prefs = ctx.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val raw = prefs.getString("grid_points", null) ?: return
         val pts = raw.split(";").mapNotNull { s ->
@@ -141,6 +169,31 @@ object BoardRecognizer {
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
             .putInt("recognized_levels", observations.count { it.level != null && it.confidence >= 0.25f })
             .apply()
+    }
+
+    /**
+     * Keeps a small live preview for diagnostics without retaining full-resolution frames.
+     * The preview is independent from grid calibration, so it also works when points are missing.
+     */
+    private fun makeDiagnosticPreview(image: Image): Bitmap {
+        val plane = image.planes.firstOrNull() ?: throw IllegalStateException("Нет плоскости изображения")
+        val scale = maxOf(1, kotlin.math.ceil(maxOf(image.width / 420f, image.height / 900f)).toInt())
+        val outWidth = (image.width + scale - 1) / scale
+        val outHeight = (image.height + scale - 1) / scale
+        val pixels = IntArray(outWidth * outHeight)
+        val buffer = plane.buffer.duplicate()
+        for (y in 0 until outHeight) for (x in 0 until outWidth) {
+            val sx = (x * scale).coerceAtMost(image.width - 1)
+            val sy = (y * scale).coerceAtMost(image.height - 1)
+            val offset = sy * plane.rowStride + sx * plane.pixelStride
+            if (offset + 3 >= buffer.limit()) continue
+            val red = buffer.get(offset).toInt() and 0xff
+            val green = buffer.get(offset + 1).toInt() and 0xff
+            val blue = buffer.get(offset + 2).toInt() and 0xff
+            val alpha = buffer.get(offset + 3).toInt() and 0xff
+            pixels[y * outWidth + x] = Color.argb(alpha, red, green, blue)
+        }
+        return Bitmap.createBitmap(pixels, outWidth, outHeight, Bitmap.Config.ARGB_8888)
     }
 
     private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)

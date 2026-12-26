@@ -15,6 +15,13 @@ data class CellObservation(
     val features: List<Float> = emptyList()
 )
 
+data class BoardSnapshot(
+    val board: List<CellObservation>,
+    val fingerprint: List<Long>,
+    val frameId: Long,
+    val capturedAtMs: Long
+)
+
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private val frames = AtomicLong(0)
@@ -27,6 +34,8 @@ object BoardRecognizer {
     @Volatile var latestFrameId: Long = 0L
         private set
     @Volatile var latestFrameAtMs: Long = 0L
+        private set
+    @Volatile var latestSnapshot: BoardSnapshot? = null
         private set
 
     fun saveCurrentCellTemplate(context: Context, cellIndex: Int, level: Int): Boolean {
@@ -57,13 +66,16 @@ object BoardRecognizer {
      * Learns the appearance of newly-created levels from the known merge result.
      * The game rules tell us which cells must contain level+1 after a settled swipe.
      */
-    fun learnPredictedMerges(context: Context, mergedCells: List<Pair<Int, Int>>): Int {
+    fun learnPredictedMerges(
+        context: Context,
+        mergedCells: List<Pair<Int, Int>>,
+        observedBoard: List<CellObservation> = latestBoard
+    ): Int {
         if (mergedCells.isEmpty()) return 0
-        val current = latestBoard
+        val current = observedBoard
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val levels = (prefs.getString("rat_template_levels", "") ?: "")
             .split(",").filter { it.isNotBlank() }.toMutableSet()
-        val updates = HashMap<Int, Int>()
         var learned = 0
         for ((index, level) in mergedCells.distinct()) {
             val cell = current.getOrNull(index) ?: continue
@@ -79,14 +91,8 @@ object BoardRecognizer {
                 learned++
             }
             levels.add(level.toString())
-            updates[index] = level
         }
         prefs.edit().putString("rat_template_levels", levels.sorted().joinToString(",")).apply()
-        if (updates.isNotEmpty()) {
-            latestBoard = current.map { observation ->
-                updates[observation.index]?.let { observation.copy(level = it, confidence = 1f) } ?: observation
-            }
-        }
         return learned
     }
 
@@ -119,11 +125,15 @@ object BoardRecognizer {
             CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
                 matched?.first, sample.features)
         }
-        latestBoard = observations
-        latestFingerprint = observations.map { it.fingerprint }
+        val frameFingerprint = observations.map { it.fingerprint }
         val frameNumber = frames.incrementAndGet()
+        val capturedAt = System.currentTimeMillis()
+        latestBoard = observations
+        latestFingerprint = frameFingerprint
         latestFrameId = frameNumber
-        latestFrameAtMs = System.currentTimeMillis()
+        latestFrameAtMs = capturedAt
+        // Publish the frame as one immutable snapshot so the controller never mixes data from adjacent frames.
+        latestSnapshot = BoardSnapshot(observations, frameFingerprint, frameNumber, capturedAt)
         prefs.edit().putLong("frames_seen", frameNumber)
             .putInt("empty_cells", observations.count { it.kind == CellKind.EMPTY })
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })

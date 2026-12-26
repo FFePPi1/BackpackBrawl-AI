@@ -3,6 +3,7 @@ package ru.backpackbrawl.ai
 import android.media.Image
 import android.content.Context
 import java.util.concurrent.atomic.AtomicLong
+import java.nio.ByteBuffer
 
 enum class CellKind { EMPTY, OCCUPIED, UNKNOWN }
 data class CellObservation(
@@ -101,17 +102,15 @@ object BoardRecognizer {
         if (pts.size != 16 || image.planes.isEmpty()) return
 
         val plane = image.planes[0]
-        val buffer = plane.buffer
+        val pixels = plane.buffer.slice()
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
-        val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
         val xs = pts.map { it.first }; val ys = pts.map { it.second }
         val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
         val templates = loadTemplates(prefs)
         val observations = pts.mapIndexed { index, (x, y) ->
-            val rawSample = sampleCell(bytes, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
+            val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
             // A known rat template takes precedence over an empty/uncertain heuristic.
             val matched = matchLevel(sample.features, templates)
@@ -135,7 +134,7 @@ object BoardRecognizer {
 
     private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)
 
-    private fun sampleCell(bytes: ByteArray, imageWidth: Int, imageHeight: Int, rowStride: Int, pixelStride: Int, cx: Float, cy: Float, w: Float, h: Float): Sample {
+    private fun sampleCell(pixels: ByteBuffer, imageWidth: Int, imageHeight: Int, rowStride: Int, pixelStride: Int, cx: Float, cy: Float, w: Float, h: Float): Sample {
         var sum = 0.0
         var sumSq = 0.0
         var minL = 255
@@ -146,11 +145,11 @@ object BoardRecognizer {
             val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, imageWidth - 1)
             val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, imageHeight - 1)
             val offset = y * rowStride + x * pixelStride
-            if (offset < 0 || offset + 2 >= bytes.size) continue
-            // ImageReader is configured as RGBA_8888: the first three bytes are R, G and B.
-            val red = bytes[offset].toInt() and 0xff
-            val green = bytes[offset + 1].toInt() and 0xff
-            val blue = bytes[offset + 2].toInt() and 0xff
+            if (offset < 0 || offset + 2 >= pixels.limit()) continue
+            // Read only the sampled RGBA_8888 bytes; do not copy or bitmap the full display.
+            val red = pixels.get(offset).toInt() and 0xff
+            val green = pixels.get(offset + 1).toInt() and 0xff
+            val blue = pixels.get(offset + 2).toInt() and 0xff
             val l = (red * 30 + green * 59 + blue * 11) / 100
             luminanceSamples[gy * 8 + gx] = l / 255f
             sum += l

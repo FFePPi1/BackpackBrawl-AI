@@ -52,11 +52,23 @@ data class MoveResult(val board: BoardState, val changed: Boolean, val merges: I
 data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val score: Long)
 
 object MovePlanner {
-    /** Evaluates every direction, including on a completely full board. */
+    /**
+     * Checks every legal first swipe and adds a shallow continuation score.
+     * Random spawns are deliberately not fabricated; the real board is re-read after each move.
+     */
     fun bestMove(board: BoardState): PlannedMove? {
         return MoveDirection.values().mapNotNull { direction ->
             val result = board.move(direction)
-            if (!result.changed) null else PlannedMove(direction, result, evaluate(result))
+            if (!result.changed) return@mapNotNull null
+
+            val continuation = MoveDirection.values().mapNotNull { nextDirection ->
+                val next = result.board.move(nextDirection)
+                if (next.changed) evaluate(next) else null
+            }.maxOrNull() ?: -40_000L
+
+            val deadEndPenalty = if (result.board.legalMoves().isEmpty()) 60_000L else 0L
+            val score = evaluate(result) + continuation / 4L - deadEndPenalty
+            PlannedMove(direction, result, score)
         }.maxByOrNull { it.score }
     }
 

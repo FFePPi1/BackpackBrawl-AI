@@ -15,7 +15,13 @@ import android.os.Handler
 import android.os.HandlerThread
 
 class ScreenCaptureService : Service() {
-    companion object { @Volatile var instance: ScreenCaptureService? = null }
+    companion object {
+        @Volatile var instance: ScreenCaptureService? = null
+        @Volatile var readerCallbackCount: Long = 0L
+            private set
+        @Volatile var lastServiceError: String = "Ошибок службы нет"
+            private set
+    }
     private var autoPlayController: AutoPlayController? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
@@ -52,21 +58,38 @@ class ScreenCaptureService : Service() {
                 val activeProjection = manager.getMediaProjection(code, data)
                     ?: throw IllegalStateException("MediaProjection не создан")
                 projection = activeProjection
+                readerCallbackCount = 0L
+                lastServiceError = "Ошибок службы нет"
                 activeProjection.registerCallback(projectionCallback, captureHandler)
                 projectionCallbackRegistered = true
                 val metrics = resources.displayMetrics
-                reader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
+                val width = metrics.widthPixels.coerceAtLeast(1)
+                val height = metrics.heightPixels.coerceAtLeast(1)
+                val density = metrics.densityDpi.coerceAtLeast(1)
+                val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+                reader = imageReader
+                imageReader.setOnImageAvailableListener({ r ->
+                    readerCallbackCount++
+                    var image: android.media.Image? = null
+                    try {
+                        image = r.acquireLatestImage()
+                        if (image != null) BoardRecognizer.observe(image)
+                    } catch (error: Exception) {
+                        lastServiceError = "Ошибка обработки кадра: ${error.message ?: error.javaClass.simpleName}"
+                        BoardRecognizer.recordCaptureFailure(lastServiceError)
+                    } finally {
+                        try { image?.close() } catch (_: Exception) { }
+                    }
+                }, captureHandler)
                 display = activeProjection.createVirtualDisplay(
-                    "BrawlCapture", metrics.widthPixels, metrics.heightPixels,
-                    metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    reader?.surface, null, captureHandler
+                    "BrawlCapture", width, height, density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.surface, null, captureHandler
                 )
                 if (display == null) throw IllegalStateException("VirtualDisplay не создан")
-                reader?.setOnImageAvailableListener({ r ->
-                    val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try { BoardRecognizer.observe(image) } finally { image.close() }
-                }, captureHandler)
             } catch (error: Exception) {
+                lastServiceError = "Ошибка запуска захвата: ${error.message ?: error.javaClass.simpleName}"
+                BoardRecognizer.recordCaptureFailure(lastServiceError)
                 stopAutoplay("Не удалось запустить захват экрана: ${error.message ?: "ошибка Android"}.")
                 stopSelf()
             }

@@ -60,15 +60,19 @@ class AutoPlayController(
         stableFrames = 0
         waitingForMove = false
         movesMade = 0
+        expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestFrameId - 1L
-        onStatus("Автоигра включена. Жду стабильного распознавания поля…")
-        handler.post(tickTask)
+        showRunningNotification()
+        onStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
+        handler.postDelayed(tickTask, START_DELAY_MS)
     }
 
     fun stop(message: String = "Автоигра остановлена.") {
         running = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
+        expectedBoardAfterMove = null
+        hideRunningNotification()
         onStatus(message)
     }
 

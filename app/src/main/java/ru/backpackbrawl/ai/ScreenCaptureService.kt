@@ -22,6 +22,18 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
+    private var projectionCallbackRegistered = false
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            stopAutoplay("Android остановил захват экрана. Автоигра прекращена.")
+            reader?.setOnImageAvailableListener(null, null)
+            display?.release()
+            display = null
+            reader?.close()
+            reader = null
+            stopSelf()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -36,15 +48,25 @@ class ScreenCaptureService : Service() {
         val data = intent?.getParcelableExtra<Intent>("projection_data")
         if (code == Activity.RESULT_OK && data != null) {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = manager.getMediaProjection(code, data)
-            val metrics = resources.displayMetrics
-            reader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
-            display = projection?.createVirtualDisplay("BrawlCapture", metrics.widthPixels, metrics.heightPixels,
-                metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null)
-            reader?.setOnImageAvailableListener({ r ->
-                val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                try { BoardRecognizer.observe(image) } finally { image.close() }
-            }, captureHandler)
+            try {
+                projection = manager.getMediaProjection(code, data)
+                projection?.registerCallback(projectionCallback, captureHandler)
+                projectionCallbackRegistered = projection != null
+                val metrics = resources.displayMetrics
+                reader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
+                display = projection?.createVirtualDisplay(
+                    "BrawlCapture", metrics.widthPixels, metrics.heightPixels,
+                    metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    reader?.surface, null, captureHandler
+                )
+                reader?.setOnImageAvailableListener({ r ->
+                    val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try { BoardRecognizer.observe(image) } finally { image.close() }
+                }, captureHandler)
+            } catch (error: Exception) {
+                stopAutoplay("Не удалось запустить захват экрана: ${error.message ?: "ошибка Android"}.")
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
@@ -81,7 +103,11 @@ class ScreenCaptureService : Service() {
         reader?.setOnImageAvailableListener(null, null)
         display?.release()
         reader?.close()
-        projection?.stop()
+        try { projection?.stop() } catch (_: Exception) { }
+        if (projectionCallbackRegistered) {
+            try { projection?.unregisterCallback(projectionCallback) } catch (_: Exception) { }
+            projectionCallbackRegistered = false
+        }
         captureThread?.quitSafely()
         captureThread = null
         captureHandler = null

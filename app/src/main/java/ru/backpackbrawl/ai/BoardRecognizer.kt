@@ -26,7 +26,7 @@ data class BoardSnapshot(
 
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
-    private const val FEATURE_VERSION = 2
+    private const val FEATURE_VERSION = 3
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     @Volatile var latestFrameBitmap: Bitmap? = null
@@ -237,7 +237,7 @@ object BoardRecognizer {
         return Bitmap.createBitmap(pixels, outWidth, outHeight, Bitmap.Config.ARGB_8888)
     }
 
-    private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)
+    private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>, val foregroundCount: Int = 0, val largestForegroundComponent: Int = 0)
 
     private fun sampleCell(pixels: ByteBuffer, imageWidth: Int, imageHeight: Int, rowStride: Int, pixelStride: Int, cx: Float, cy: Float, w: Float, h: Float): Sample {
         var sum = 0.0
@@ -297,7 +297,7 @@ object BoardRecognizer {
             val dg = greenSamples[i] - bgG
             val db = blueSamples[i] - bgB
             val distance = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
-            if (distance >= 28f) {
+            if (distance >= 20f) {
                 foreground[i] = true
                 foregroundCount++
             }
@@ -305,17 +305,52 @@ object BoardRecognizer {
         // Empty cells have no foreground; retaining all pixels keeps their per-cell
         // baseline stable, while rat templates are normalized over sprite pixels only.
         val useForeground = foregroundCount >= 4
-        // Empty slots are mostly one continuous tile color; even a gray rat
-        // creates a compact group of pixels that differs from the local tile.
-        // Keep only the middle band uncertain to avoid false moves.
-        when {
-            foregroundCount <= 3 -> {
-                kind = CellKind.EMPTY
-                confidence = (0.90f - foregroundCount * 0.08f).coerceIn(0.60f, 0.90f)
+        // Count the largest 8-connected foreground cluster. Tile grain and
+        // anti-aliasing usually form isolated specks; even a low-contrast gray
+        // rat forms a compact connected silhouette.
+        val visited = BooleanArray(64)
+        var largestComponent = 0
+        for (start in 0 until 64) {
+            if (!foreground[start] || visited[start]) continue
+            var componentSize = 0
+            val queue = IntArray(64)
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            visited[start] = true
+            while (head < tail) {
+                val current = queue[head++]
+                componentSize++
+                val px = current % 8
+                val py = current / 8
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = px + dx
+                    val ny = py + dy
+                    if (nx !in 0..7 || ny !in 0..7) continue
+                    val next = ny * 8 + nx
+                    if (foreground[next] && !visited[next]) {
+                        visited[next] = true
+                        queue[tail++] = next
+                    }
+                }
             }
-            foregroundCount >= 7 -> {
+            largestComponent = maxOf(largestComponent, componentSize)
+        }
+        // Do not call a cell unknown just because a few pixels differ from the
+        // tile. A compact cluster is a sprite; scattered low-count noise is empty.
+        when {
+            foregroundCount >= 9 || largestComponent >= 5 -> {
                 kind = CellKind.OCCUPIED
-                confidence = (0.55f + (foregroundCount - 7) / 30f).coerceIn(0.55f, 0.95f)
+                confidence = (0.60f + (maxOf(foregroundCount, largestComponent) - 5) / 32f).coerceIn(0.60f, 0.95f)
+            }
+            foregroundCount in 4..8 && largestComponent >= 3 -> {
+                kind = CellKind.OCCUPIED
+                confidence = 0.62f
+            }
+            foregroundCount <= 8 && largestComponent <= 2 -> {
+                kind = CellKind.EMPTY
+                confidence = 0.78f
             }
             variance < 75.0 && contrast < 55 -> {
                 kind = CellKind.EMPTY
@@ -353,7 +388,7 @@ object BoardRecognizer {
             spatial.add(if (count == 0) 0f else local / count)
         }
         val features = histogram.map { it / histogramCount } + spatial
-        return Sample(kind, fingerprint(kind, features), confidence, features)
+        return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent)
     }
 
     /**
@@ -468,7 +503,7 @@ object BoardRecognizer {
             if (cx - guideW * 0.46f < 0f || cx + guideW * 0.46f >= imageWidth ||
                 cy - guideH * 0.46f < 0f || cy + guideH * 0.46f >= imageHeight) continue
             val sample = sampleCell(pixels, imageWidth, imageHeight, rowStride, pixelStride, cx, cy, guideW, guideH)
-            if (sample.kind == CellKind.OCCUPIED && sample.confidence >= 0.35f && sample.features.size == 40) {
+            if (sample.largestForegroundComponent >= 3 && sample.features.size == 40) {
                 result[row * 5 + column] = sample.features
             }
         }

@@ -5,9 +5,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 enum class CellKind { EMPTY, OCCUPIED, UNKNOWN }
-data class CellObservation(val index: Int, val kind: CellKind, val fingerprint: Long, val confidence: Float)
+data class CellObservation(
+    val index: Int,
+    val kind: CellKind,
+    val fingerprint: Long,
+    val confidence: Float,
+    val level: Int? = null,
+    val features: List<Float> = emptyList()
+)
 
 object BoardRecognizer {
     private val frames = AtomicLong(0)
@@ -15,6 +23,25 @@ object BoardRecognizer {
         private set
     @Volatile var latestBoard: List<CellObservation> = emptyList()
         private set
+
+    fun saveCurrentCellTemplate(context: Context, cellIndex: Int, level: Int): Boolean {
+        if (cellIndex !in 0..15 || level < 0) return false
+        val cell = latestBoard.getOrNull(cellIndex) ?: return false
+        if (cell.kind != CellKind.OCCUPIED || cell.features.isEmpty()) return false
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val levels = prefs.getString("rat_template_levels", "")!!.split(",")
+            .filter { it.isNotBlank() }.toMutableSet()
+        levels.add(level.toString())
+        prefs.edit()
+            .putString("rat_template_$level", cell.features.joinToString(","))
+            .putString("rat_template_levels", levels.sorted().joinToString(","))
+            .apply()
+        latestBoard = latestBoard.map { observation ->
+            if (observation.index == cellIndex) observation.copy(level = level, confidence = 1f)
+            else observation
+        }
+        return true
+    }
 
     fun observe(image: Image) {
         val ctx = AppContext.instance ?: return
@@ -25,7 +52,7 @@ object BoardRecognizer {
                 it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } }
             }
         }
-        if (pts.size != 16) return
+        if (pts.size != 16 || image.planes.isEmpty()) return
 
         val plane = image.planes[0]
         val buffer = plane.buffer
@@ -47,9 +74,12 @@ object BoardRecognizer {
         val xs = pts.map { it.first }; val ys = pts.map { it.second }
         val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
+        val templates = loadTemplates(prefs)
         val observations = pts.mapIndexed { index, (x, y) ->
             val sample = sampleCell(bmp, x, y, cellW, cellH)
-            CellObservation(index, sample.first, sample.second, sample.third)
+            val matched = if (sample.kind == CellKind.OCCUPIED) matchLevel(sample.features, templates) else null
+            CellObservation(index, sample.kind, sample.fingerprint, sample.confidence,
+                matched?.first, sample.features)
         }
         latestBoard = observations
         latestFingerprint = observations.map { it.fingerprint }
@@ -58,30 +88,35 @@ object BoardRecognizer {
             .putInt("empty_cells", observations.count { it.kind == CellKind.EMPTY })
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
+            .putInt("recognized_levels", observations.count { it.level != null })
             .apply()
         bmp.recycle()
     }
 
-    // Initial visual heuristic only. Real thresholds must be tuned against captured game frames.
-    // Ambiguous appearances remain UNKNOWN rather than being treated as empty.
-    private fun sampleCell(b: Bitmap, cx: Float, cy: Float, w: Float, h: Float): Triple<CellKind, Long, Float> {
+    private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)
+
+    private fun sampleCell(b: Bitmap, cx: Float, cy: Float, w: Float, h: Float): Sample {
         var hash = 0L
         var bit = 0
         var sum = 0.0
         var sumSq = 0.0
         var minL = 255
         var maxL = 0
+        val histogram = FloatArray(24)
         for (gy in 0..7) for (gx in 0..7) {
-            val x = (cx + (gx - 3.5f) * w * 0.075f).toInt().coerceIn(0, b.width - 1)
-            val y = (cy + (gy - 3.5f) * h * 0.075f).toInt().coerceIn(0, b.height - 1)
+            val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, b.width - 1)
+            val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, b.height - 1)
             val c = b.getPixel(x, y)
-            val l = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
+            val red = Color.red(c); val green = Color.green(c); val blue = Color.blue(c)
+            val l = (red * 30 + green * 59 + blue * 11) / 100
             if (l > 100) hash = hash or (1L shl bit)
             bit++
             sum += l
             sumSq += l.toDouble() * l
-            minL = minOf(minL, l)
-            maxL = maxOf(maxL, l)
+            minL = minOf(minL, l); maxL = maxOf(maxL, l)
+            histogram[(red * 8 / 256).coerceIn(0,7)]++
+            histogram[8 + (green * 8 / 256).coerceIn(0,7)]++
+            histogram[16 + (blue * 8 / 256).coerceIn(0,7)]++
         }
         val mean = sum / 64.0
         val variance = (sumSq / 64.0) - mean * mean
@@ -96,6 +131,29 @@ object BoardRecognizer {
             CellKind.OCCUPIED -> ((variance / 900.0).toFloat()).coerceIn(0.5f, 0.95f)
             CellKind.UNKNOWN -> 0.0f
         }
-        return Triple(kind, hash, confidence)
+        val features = histogram.map { it / 192f }
+        return Sample(kind, hash, confidence, features)
+    }
+
+    private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<Float>> {
+        val levels = prefs.getString("rat_template_levels", "") ?: ""
+        return levels.split(",").mapNotNull { it.toIntOrNull() }.associateWith { level ->
+            (prefs.getString("rat_template_$level", "") ?: "").split(",").mapNotNull { it.toFloatOrNull() }
+        }.filterValues { it.size == 24 }
+    }
+
+    private fun matchLevel(features: List<Float>, templates: Map<Int, List<Float>>): Pair<Int, Float>? {
+        if (templates.isEmpty()) return null
+        val best = templates.map { (level, template) ->
+            var distance = 0f
+            for (i in 0 until 24) {
+                val a = features[i]; val b = template[i]
+                distance += (a - b) * (a - b) / (a + b + 0.0001f)
+            }
+            level to distance
+        }.minByOrNull { it.second } ?: return null
+        // Conservative cutoff: uncertain visual matches remain unclassified.
+        if (best.second > 0.12f) return null
+        return best.first to (1f - best.second / 0.12f).coerceIn(0f, 1f)
     }
 }

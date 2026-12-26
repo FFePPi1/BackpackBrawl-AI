@@ -195,7 +195,13 @@ object BoardRecognizer {
             CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
                 matched?.first, sample.features)
         }
-        val frameFingerprint = observations.map { it.fingerprint }
+        // Animation changes sprite pixels every frame. Autoplay needs a logical
+        // board fingerprint (cell kind + recognized level), not a raw-image hash,
+        // otherwise the "3 stable frames" gate can wait forever while rats animate.
+        val frameFingerprint = observations.map { cell ->
+            (cell.kind.ordinal.toLong() shl 56) xor
+                ((cell.level?.toLong() ?: -1L) and 0x00FFFFFFFFFFFFFFL)
+        }
         val frameNumber = frames.incrementAndGet()
         val capturedAt = System.currentTimeMillis()
         latestBoard = observations

@@ -69,9 +69,24 @@ class GameAccessibilityService : AccessibilityService() {
     fun launchGameForAutoplay(gamePackage: String): Boolean {
         val launchIntent = packageManager.getLaunchIntentForPackage(gamePackage) ?: return false
         removeOverlay()
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        )
         return try {
-            startActivity(launchIntent)
+            // Leave the bot task before launching the game. This avoids Android
+            // keeping the caller activity in front of the newly launched game.
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    startActivity(launchIntent)
+                } catch (_: Exception) {
+                    getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+                        .putString("autoplay_status", "Не удалось вывести игру на экран. Открой Backpack Brawl вручную и повтори запуск автоигры.")
+                        .apply()
+                }
+            }, 350L)
             true
         } catch (_: Exception) {
             false

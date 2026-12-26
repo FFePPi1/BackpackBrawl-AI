@@ -15,7 +15,22 @@ jobs:
           gradle-version: 8.9
       - name: Run game logic unit tests
         run: gradle testDebugUnitTest -PBUILD_NUMBER=${{ github.run_number }}
+      - name: Prepare stable signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p app/build/stable-signing
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/build/stable-signing/backpackbrawl-upload.jks
+          else
+            echo "::warning::Stable signing secret is not configured; this APK will use the temporary debug key."
+          fi
       - name: Build debug APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleDebug -PBUILD_NUMBER=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:

@@ -225,6 +225,13 @@ class AutoPlayController(
             }
         }
 
+        // A live game board cannot legitimately contain zero rats. Treat an all-empty
+        // recognition result as a vision failure, never as a genuine no-moves/game-over state.
+        if (board.none { it.kind == CellKind.OCCUPIED }) {
+            stop("Автоигра остановлена: на поле не распознано ни одной крысы. Это ошибка распознавания, а не подтверждение поражения.")
+            return
+        }
+
         val decoded = decode(board)
         if (decoded == null) {
             val unknownCells = board.filter { it.kind == CellKind.UNKNOWN }.map { it.index + 1 }

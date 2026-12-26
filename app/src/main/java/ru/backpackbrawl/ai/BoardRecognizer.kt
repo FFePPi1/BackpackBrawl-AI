@@ -2,10 +2,7 @@ package ru.backpackbrawl.ai
 
 import android.media.Image
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Color
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 
 enum class CellKind { EMPTY, OCCUPIED, UNKNOWN }
 data class CellObservation(
@@ -109,23 +106,12 @@ object BoardRecognizer {
         val rowStride = plane.rowStride
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
-        val bmp = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(image.width * image.height)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            val i = y * rowStride + x * pixelStride
-            if (i + 3 < bytes.size) pixels[y * image.width + x] = Color.argb(
-                bytes[i + 3].toInt() and 255, bytes[i].toInt() and 255,
-                bytes[i + 1].toInt() and 255, bytes[i + 2].toInt() and 255
-            )
-        }
-        bmp.setPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-
         val xs = pts.map { it.first }; val ys = pts.map { it.second }
         val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
         val templates = loadTemplates(prefs)
         val observations = pts.mapIndexed { index, (x, y) ->
-            val rawSample = sampleCell(bmp, x, y, cellW, cellH)
+            val rawSample = sampleCell(bytes, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
             // A known rat template takes precedence over an empty/uncertain heuristic.
             val matched = matchLevel(sample.features, templates)
@@ -145,12 +131,11 @@ object BoardRecognizer {
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
             .putInt("recognized_levels", observations.count { it.level != null })
             .apply()
-        bmp.recycle()
     }
 
     private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)
 
-    private fun sampleCell(b: Bitmap, cx: Float, cy: Float, w: Float, h: Float): Sample {
+    private fun sampleCell(bytes: ByteArray, imageWidth: Int, imageHeight: Int, rowStride: Int, pixelStride: Int, cx: Float, cy: Float, w: Float, h: Float): Sample {
         var sum = 0.0
         var sumSq = 0.0
         var minL = 255
@@ -158,10 +143,14 @@ object BoardRecognizer {
         val histogram = FloatArray(24)
         val luminanceSamples = FloatArray(64)
         for (gy in 0..7) for (gx in 0..7) {
-            val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, b.width - 1)
-            val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, b.height - 1)
-            val c = b.getPixel(x, y)
-            val red = Color.red(c); val green = Color.green(c); val blue = Color.blue(c)
+            val x = (cx + (gx - 3.5f) * w * 0.13f).toInt().coerceIn(0, imageWidth - 1)
+            val y = (cy + (gy - 3.5f) * h * 0.13f).toInt().coerceIn(0, imageHeight - 1)
+            val offset = y * rowStride + x * pixelStride
+            if (offset < 0 || offset + 2 >= bytes.size) continue
+            // ImageReader is configured as RGBA_8888: the first three bytes are R, G and B.
+            val red = bytes[offset].toInt() and 0xff
+            val green = bytes[offset + 1].toInt() and 0xff
+            val blue = bytes[offset + 2].toInt() and 0xff
             val l = (red * 30 + green * 59 + blue * 11) / 100
             luminanceSamples[gy * 8 + gx] = l / 255f
             sum += l

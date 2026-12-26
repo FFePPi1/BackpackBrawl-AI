@@ -26,7 +26,7 @@ data class BoardSnapshot(
 
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
-    private const val FEATURE_VERSION = 3
+    private const val FEATURE_VERSION = 4
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     @Volatile var latestFrameBitmap: Bitmap? = null
@@ -215,6 +215,9 @@ object BoardRecognizer {
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
             .putInt("recognized_levels", observations.count { it.level != null && it.confidence >= 0.25f })
+            .putInt("guide_templates_seen", guideTemplates.size)
+            .putString("guide_levels_seen", guideTemplates.keys.sorted().joinToString(","))
+            .putString("unmatched_rat_cells", observations.filter { it.kind == CellKind.OCCUPIED && it.level == null }.map { it.index + 1 }.joinToString(","))
             .apply()
     }
 
@@ -512,9 +515,9 @@ object BoardRecognizer {
         // The current game screen shows one five-stage evolution strip below
         // the board. The upper area can contain a transient toast, so do not
         // interpret it as a second row of rat examples.
-        val guideY = boardBottom + cellH * 1.70f
+        val guideY = boardBottom + cellH * 1.50f
         val guideW = cellW * 0.68f
-        val guideH = cellH * 0.56f
+        val guideH = cellH * 0.72f
         val result = LinkedHashMap<Int, List<Float>>()
         for (column in 0..4) {
             val cx = firstX + column * columnStep
@@ -522,7 +525,7 @@ object BoardRecognizer {
             if (cx - guideW * 0.46f < 0f || cx + guideW * 0.46f >= imageWidth ||
                 cy - guideH * 0.46f < 0f || cy + guideH * 0.46f >= imageHeight) continue
             val sample = sampleCell(pixels, imageWidth, imageHeight, rowStride, pixelStride, cx, cy, guideW, guideH)
-            if (sample.largestForegroundComponent >= 3 && sample.features.size == 40) {
+            if (sample.largestForegroundComponent >= 2 && sample.features.size == 40) {
                 result[column] = sample.features
             }
         }
@@ -558,9 +561,9 @@ object BoardRecognizer {
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         // Reject visually ambiguous matches between two different levels.
-        if (best.second > 0.12f) return null
+        if (best.second > 0.28f) return null
         val secondDifferentLevel = ranked.drop(1).firstOrNull { it.first != best.first }
-        if (secondDifferentLevel != null && secondDifferentLevel.second - best.second < 0.008f) return null
-        return best.first to (1f - best.second / 0.12f).coerceIn(0f, 1f)
+        if (secondDifferentLevel != null && secondDifferentLevel.second - best.second < 0.012f) return null
+        return best.first to (1f - best.second / 0.28f).coerceIn(0f, 1f)
     }
 }

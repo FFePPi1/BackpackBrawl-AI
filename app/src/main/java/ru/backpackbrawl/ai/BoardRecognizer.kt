@@ -120,7 +120,8 @@ object BoardRecognizer {
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
         val templates = loadTemplates(prefs)
         val observations = pts.mapIndexed { index, (x, y) ->
-            val sample = sampleCell(bmp, x, y, cellW, cellH)
+            val rawSample = sampleCell(bmp, x, y, cellW, cellH)
+            val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
             val matched = if (sample.kind == CellKind.OCCUPIED) matchLevel(sample.features, templates) else null
             CellObservation(index, sample.kind, sample.fingerprint, sample.confidence,
                 matched?.first, sample.features)
@@ -189,6 +190,52 @@ object BoardRecognizer {
         }
         val features = histogram.map { it / 192f } + spatial
         return Sample(kind, fingerprint(kind, features), confidence, features)
+    }
+
+    /**
+     * Learns a quiet empty-cell appearance per board position and uses it to
+     * distinguish an empty slot from a visually textured rat sprite.
+     */
+    private fun refineAgainstEmptyBaseline(
+        prefs: android.content.SharedPreferences,
+        index: Int,
+        sample: Sample
+    ): Sample {
+        val key = "empty_cell_$index"
+        val stored = prefs.getString(key, null)
+        if (stored.isNullOrBlank()) {
+            if (sample.kind == CellKind.EMPTY && sample.confidence >= 0.8f) {
+                prefs.edit().putString(key, sample.features.joinToString(",")).apply()
+            }
+            return sample
+        }
+        val baseline = stored.split(",").mapNotNull { it.toFloatOrNull() }
+        if (baseline.size != 40 || sample.features.size != 40) return sample
+        val distance = featureDistance(sample.features, baseline)
+        return when {
+            distance <= 0.025f -> Sample(
+                CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features), (1f - distance / 0.025f).coerceIn(0.75f, 0.98f), sample.features
+            )
+            distance >= 0.07f -> Sample(
+                CellKind.OCCUPIED, fingerprint(CellKind.OCCUPIED, sample.features), ((distance - 0.07f) / 0.15f).coerceIn(0.55f, 0.95f), sample.features
+            )
+            else -> Sample(CellKind.UNKNOWN, fingerprint(CellKind.UNKNOWN, sample.features), 0f, sample.features)
+        }
+    }
+
+    private fun featureDistance(a: List<Float>, b: List<Float>): Float {
+        if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
+        var colorDistance = 0f
+        for (i in 0 until 24) {
+            val x = a[i]; val y = b[i]
+            colorDistance += (x - y) * (x - y) / (x + y + 0.0001f)
+        }
+        var shapeDistance = 0f
+        for (i in 24 until 40) {
+            val delta = a[i] - b[i]
+            shapeDistance += delta * delta
+        }
+        return colorDistance + shapeDistance * 0.5f
     }
 
     /**

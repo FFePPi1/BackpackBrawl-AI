@@ -134,7 +134,11 @@ internal object MoveTransitionVerifier {
         mergeIndices: Set<Int>,
         minimumConfidence: Float = 0.25f
     ): Boolean {
-        if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
+        if (expected.cells.size != 16 || observed.size != 16) return false
+        // Observations must retain their exact row-major cell indices; otherwise a malformed
+        // frame could make the verifier compare a rat against the wrong square.
+        if (observed.indices.any { observed[it].index != it }) return false
+        if (observed.any { it.kind == CellKind.UNKNOWN }) return false
         val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
         // A merge destination must be one of the deterministic occupied cells.
         if (mergeIndices.any { it !in expectedOccupied }) return false

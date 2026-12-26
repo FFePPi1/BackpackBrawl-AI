@@ -12,6 +12,22 @@ class BoardStateTest {
         assertEquals(listOf(1,null,null,null, 1,2,null,null), result.board.cells.take(8))
     }
 
+    @Test fun fourEqualTilesProduceTwoMergesNotAnInstantChain() {
+        val board = BoardState(listOf(7,7,7,7, null,null,null,null, null,null,null,null, null,null,null,null))
+        val result = board.move(MoveDirection.LEFT)
+        assertEquals(2, result.merges)
+        assertEquals(listOf(8,8,null,null), result.board.cells.take(4))
+    }
+
+    @Test fun verticalMovesAndMergesUseTheSameRules() {
+        val board = BoardState(listOf(3,null,null,null, 3,null,null,null, null,null,null,null, null,null,null,null))
+        val result = board.move(MoveDirection.UP)
+        assertTrue(result.changed)
+        assertEquals(1, result.merges)
+        assertEquals(4, result.board[0,0])
+        assertNull(result.board[1,0])
+    }
+
     @Test fun fullBoardStillChecksAllDirections() {
         val board = BoardState(listOf(0,1,2,3, 3,2,1,0, 0,1,2,3, 3,2,1,0))
         assertTrue(board.isFull())
@@ -31,5 +47,13 @@ class BoardStateTest {
         val board = BoardState(listOf(high,high,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
         val result = board.move(MoveDirection.LEFT)
         assertEquals(high + 1, result.board[0,0])
+    }
+
+    @Test fun unchangedSwipeIsNotReportedAsLegal() {
+        val board = BoardState(listOf(0,1,2,3, 4,5,6,7, 8,9,10,11, 12,13,14,15))
+        assertFalse(board.move(MoveDirection.LEFT).changed)
+        assertFalse(board.move(MoveDirection.RIGHT).changed)
+        assertFalse(board.move(MoveDirection.UP).changed)
+        assertFalse(board.move(MoveDirection.DOWN).changed)
     }
 }

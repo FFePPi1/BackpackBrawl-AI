@@ -3,6 +3,8 @@ package ru.backpackbrawl.ai
 import android.app.Activity
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -25,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var cellInput: EditText
     private lateinit var levelInput: EditText
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
+    private data class LaunchableApp(val label: String, val packageName: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +38,34 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; text = "Backpack Brawl AI • прототип 0.2.0"; setPadding(0,0,0,24) }
         root.addView(status)
+        val gameApps = packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+            .filter { it.packageName != packageName && packageManager.getLaunchIntentForPackage(it.packageName) != null }
+            .map { LaunchableApp(packageManager.getApplicationLabel(it).toString(), it.packageName) }
+            .sortedBy { it.label.lowercase() }
+        val gamePickerTitle = TextView(this).apply {
+            text = "Игровое приложение — выбери Backpack Brawl"
+            textSize = 15f
+            setPadding(0, 8, 0, 4)
+        }
+        root.addView(gamePickerTitle)
+        val gamePicker = Spinner(this)
+        val pickerAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item,
+            gameApps.map { "${it.label} (${it.packageName})" }).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        gamePicker.adapter = pickerAdapter
+        val savedGamePackage = prefs.getString("game_package", null)
+        val selectedIndex = gameApps.indexOfFirst { it.packageName == savedGamePackage }
+            .takeIf { it >= 0 }
+            ?: gameApps.indexOfFirst { it.label.contains("Backpack Brawl", ignoreCase = true) }
+        if (selectedIndex >= 0) gamePicker.setSelection(selectedIndex)
+        gamePicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                gameApps.getOrNull(position)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        root.addView(gamePicker)
         addButton(root, "1. Разрешение специальных возможностей") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }

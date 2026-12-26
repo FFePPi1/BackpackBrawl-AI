@@ -190,7 +190,7 @@ class AutoPlayController(
             .getString("rat_template_levels", "").orEmpty()
         if (templateLevels.isBlank()) {
             val firstRat = board.firstOrNull { it.kind == CellKind.OCCUPIED && it.features.size == 40 }
-            if (firstRat != null && BoardRecognizer.saveCurrentCellTemplate(appContext, firstRat.index, 0)) {
+            if (firstRat != null && BoardRecognizer.saveCurrentCellTemplate(appContext, firstRat.index, 0, board)) {
                 stableFingerprint = emptyList()
                 stableFrames = 0
                 publishStatus("Первый образец принят за уровень 0. Дальше новые уровни будут обучаться по факту слияний.")

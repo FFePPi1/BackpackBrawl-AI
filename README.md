@@ -3,16 +3,18 @@
 Android prototype for the 4×4 swipe-and-merge mini-game.
 
 ## Implemented foundation
-- MediaProjection screen capture, with image analysis moved to a background thread.
+- MediaProjection capture; calibrated cell pixels are sampled directly on a background thread without allocating a full-screen bitmap on every frame.
 - Accessibility service for calibrated directional swipes.
 - Manual 16-point calibration in row-major order (left-to-right, top-to-bottom).
 - 4×4 board model with simultaneous movement, one merge per tile per swipe, no hard-coded maximum rat level, and full-board move checks in all four directions.
 - Merge destination tracking and tests for left, right, up and down.
-- Visual cell features combining color histograms and coarse spatial shape.
-- Per-cell fingerprints that change when the visual content changes; stability checks count only newly captured frames.
-- Conservative level matching that rejects close/ambiguous matches.
-- A guarded autoplay controller: it requires calibration, Accessibility and fresh screen capture; waits five seconds for switching into the game; checks stable frames; sends one swipe; waits for a changed board; validates the deterministic part of the predicted transition; and only then learns templates for newly merged levels.
+- Visual cell features combine color histograms with coarse spatial shape; per-cell empty-slot baselines improve occupancy classification.
+- Per-cell fingerprints detect changes in color and shape; stability checks count only newly captured frames.
+- Conservative level matching rejects close/ambiguous matches. Online templates are capped at 12 samples per level.
+- A guarded autoplay controller runs inside the foreground screen-capture service, not the Activity. It requires calibration, Accessibility and fresh capture; waits five seconds for switching into the game; checks stable frames; sends one swipe; waits for a changed board; validates the deterministic part of the predicted transition; and only then learns templates for newly merged levels.
+- A persistent notification provides a stop action. Stopping screen capture also stops autoplay.
 - A shallow two-ply move score. Random spawns are not guessed; the screen is re-read after each move.
+- Verified turn, merge and training-sample counters are stored for diagnostics.
 
 ## Build APK
 GitHub Actions → **Android APK** → **Run workflow**. Download the `BackpackBrawlAI-debug` artifact from the completed run.

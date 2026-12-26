@@ -238,7 +238,11 @@ class AutoPlayController(
         if (decoded == null) {
             val unknownCells = board.filter { it.kind == CellKind.UNKNOWN }.map { it.index + 1 }
             val unknownRats = board.filter { it.kind == CellKind.OCCUPIED && it.level == null }.map { it.index + 1 }
-            stop("Автоигра на паузе: не могу безопасно определить поле. Неясные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}; крысы без уровня: ${unknownRats.joinToString().ifBlank { "нет" }}. Автоматическое распознавание пока не уверено в уровнях; требуется улучшение классификатора.")
+            val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+            val guideCount = prefs.getInt("guide_templates_seen", 0)
+            val guideLevels = prefs.getString("guide_levels_seen", "").orEmpty().ifBlank { "нет" }
+            val unmatched = prefs.getString("unmatched_rat_cells", "").orEmpty().ifBlank { "нет" }
+            stop("Распознавание не прошло проверку. Образцов с полоски эволюции: $guideCount/5 (уровни: $guideLevels). Пустых клеток: ${board.count { it.kind == CellKind.EMPTY }}, крыс: ${board.count { it.kind == CellKind.OCCUPIED }}, неизвестно: ${board.count { it.kind == CellKind.UNKNOWN }}. Крысы без уровня: $unmatched. Нераспознанные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}.")
             return
         }
 

@@ -208,7 +208,9 @@ class AutoPlayController(
                 stop("Автоигра остановлена: фактическое поле не совпало с ожидаемым результатом хода. Обучение пропущено, чтобы не записать неверный уровень.")
                 return
             }
-            val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
+            val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
+            val learnedSpawn = BoardRecognizer.learnSpawnedBaseRat(appContext, expected, board)
+            val learned = learnedMerges + learnedSpawn
             val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
             stats.edit()
                 .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
@@ -217,7 +219,7 @@ class AutoPlayController(
                 .apply()
             waitingForMove = false
             expectedBoardAfterMove = null
-            publishStatus("Поле изменилось и прошло проверку модели. Новых уровней обучено: $learned. Проверяю следующий ход…")
+            publishStatus("Поле изменилось и прошло проверку. Автоматически изучено примеров: $learned (слияния и новая базовая крыса). Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
             stableFrames = 0

@@ -32,6 +32,20 @@ class GameAccessibilityService : AccessibilityService() {
         val packageName = event?.packageName?.toString()
         if (!packageName.isNullOrBlank()) foregroundPackageName = packageName
     }
+
+    /** Resolve the active app from the live accessibility window, not only cached events. */
+    fun currentForegroundPackage(): String? {
+        val activePackage = try {
+            rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (!activePackage.isNullOrBlank()) {
+            foregroundPackageName = activePackage
+            return activePackage
+        }
+        return foregroundPackageName
+    }
     override fun onInterrupt() {}
 
     /** Opens the selected game first, then displays calibration over the game. */

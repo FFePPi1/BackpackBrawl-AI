@@ -20,6 +20,7 @@ class AutoPlayController(
     private var waitingForMove = false
     private var beforeFingerprint: List<Long> = emptyList()
     private var pendingMerges: List<Pair<Int, Int>> = emptyList()
+    private var expectedBoardAfterMove: BoardState? = null
     private var moveDeadline = 0L
     private var movesMade = 0
     private var lastProcessedFrameId = -1L
@@ -99,9 +100,15 @@ class AutoPlayController(
                 } else onStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
                 return
             }
+            val expected = expectedBoardAfterMove
+            if (expected == null || !matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())) {
+                stop("Автоигра остановлена: фактическое поле не совпало с ожидаемым результатом хода. Обучение пропущено, чтобы не записать неверный уровень.")
+                return
+            }
             val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges)
             waitingForMove = false
-            onStatus("Поле изменилось. Новых уровней распознано по слияниям: $learned. Проверяю следующий ход…")
+            expectedBoardAfterMove = null
+            onStatus("Поле изменилось и прошло проверку модели. Новых уровней обучено: $learned. Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
             stableFrames = 0
@@ -143,6 +150,7 @@ class AutoPlayController(
         }
         beforeFingerprint = fingerprint
         pendingMerges = mergeTargets
+        expectedBoardAfterMove = plan.result.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
         if (!service.swipe(plan.direction.name)) {
             stop("Свайп не принят Android. Автоигра остановлена без повторной попытки.")
@@ -155,6 +163,32 @@ class AutoPlayController(
             .putString("autoplay_last_direction", plan.direction.name)
             .apply()
         onStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
+    }
+
+    /**
+     * Verify the deterministic part of the move before accepting any new training sample.
+     * Random spawns may occupy up to two cells not present in the predicted post-swipe board.
+     */
+    private fun matchesExpectedTransition(
+        expected: BoardState,
+        observed: List<CellObservation>,
+        mergeIndices: Set<Int>
+    ): Boolean {
+        if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
+        val actualOccupied = observed.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
+        val expectedOccupied = expected.cells.indices.filter { expected.cells[it] != null }.toSet()
+        if (!actualOccupied.containsAll(expectedOccupied)) return false
+        val possibleSpawns = actualOccupied - expectedOccupied
+        if (possibleSpawns.size > 2) return false
+
+        for (index in expectedOccupied) {
+            val actualLevel = observed[index].level
+            val expectedLevel = expected.cells[index] ?: continue
+            // A merge target may be a newly seen level; all other known pieces must retain their level.
+            if (actualLevel != null && actualLevel != expectedLevel) return false
+            if (index !in mergeIndices && actualLevel == null) return false
+        }
+        return true
     }
 
     private fun decode(board: List<CellObservation>): BoardState? {

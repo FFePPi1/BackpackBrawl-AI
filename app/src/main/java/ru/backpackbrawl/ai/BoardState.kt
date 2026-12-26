@@ -15,6 +15,7 @@ data class BoardState(val cells: List<Int?>) {
     fun move(direction: MoveDirection): MoveResult {
         val output = MutableList<Int?>(16) { null }
         var mergeCount = 0
+        val mergedIndices = ArrayList<Int>()
         for (line in 0 until 4) {
             val indices = when (direction) {
                 MoveDirection.LEFT -> (0..3).map { line * 4 + it }
@@ -28,6 +29,7 @@ data class BoardState(val cells: List<Int?>) {
             while (i < packed.size) {
                 if (i + 1 < packed.size && packed[i] == packed[i + 1]) {
                     // One merge per tile per swipe; newly created tile cannot merge again in this same swipe.
+                    mergedIndices.add(indices[merged.size])
                     merged.add(packed[i] + 1)
                     mergeCount++
                     i += 2
@@ -39,14 +41,14 @@ data class BoardState(val cells: List<Int?>) {
             merged.forEachIndexed { pos, value -> output[indices[pos]] = value }
         }
         val next = BoardState(output)
-        return MoveResult(next, next.cells != cells, mergeCount)
+        return MoveResult(next, next.cells != cells, mergeCount, mergedIndices)
     }
 
     fun legalMoves(): List<MoveDirection> = MoveDirection.values().filter { move(it).changed }
 }
 
 enum class MoveDirection { LEFT, RIGHT, UP, DOWN }
-data class MoveResult(val board: BoardState, val changed: Boolean, val merges: Int)
+data class MoveResult(val board: BoardState, val changed: Boolean, val merges: Int, val mergedIndices: List<Int> = emptyList())
 data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val score: Long)
 
 object MovePlanner {

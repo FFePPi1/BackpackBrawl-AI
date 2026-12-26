@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var cellInput: EditText
     private lateinit var levelInput: EditText
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
+    private lateinit var autoPlay: AutoPlayController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; text = "Backpack Brawl AI • прототип 0.2.0"; setPadding(0,0,0,24) }
         root.addView(status)
+        autoPlay = AutoPlayController(this) { message -> if (::status.isInitialized) status.text = message }
         addButton(root, "1. Разрешение специальных возможностей") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -64,6 +66,8 @@ class MainActivity : Activity() {
         }
         addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
         addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
+        addButton(root, "ЗАПУСТИТЬ АВТОИГРУ") { autoPlay.start() }
+        addButton(root, "ОСТАНОВИТЬ АВТОИГРУ") { autoPlay.stop() }
 
         val trainingTitle = TextView(this).apply {
             text = "Обучение распознавания крыс"
@@ -98,6 +102,11 @@ class MainActivity : Activity() {
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)
+    }
+
+    override fun onDestroy() {
+        if (::autoPlay.isInitialized) autoPlay.stop("Автоигра остановлена при закрытии панели.")
+        super.onDestroy()
     }
 
     private fun calculateBestMove() {

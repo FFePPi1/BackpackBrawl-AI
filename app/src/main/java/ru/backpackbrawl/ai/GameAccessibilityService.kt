@@ -186,8 +186,16 @@ class GameAccessibilityService : AccessibilityService() {
         }
         val start = button("▶") {
             val capture = ScreenCaptureService.instance
-            if (capture == null) Toast.makeText(this, "Сначала запусти захват экрана", Toast.LENGTH_SHORT).show()
-            else capture.startAutoplay()
+            if (capture == null) {
+                Toast.makeText(this, "Сначала запусти захват экрана", Toast.LENGTH_SHORT).show()
+            } else {
+                capture.startAutoplay()
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val status = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+                        .getString("autoplay_status", "Статус автоигры пока не получен")
+                    Toast.makeText(this, status, Toast.LENGTH_LONG).show()
+                }, 900L)
+            }
         }
         start.contentDescription = "Запустить автоигру"
         val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }

@@ -23,6 +23,10 @@ object BoardRecognizer {
         private set
     @Volatile var latestBoard: List<CellObservation> = emptyList()
         private set
+    @Volatile var latestFrameId: Long = 0L
+        private set
+    @Volatile var latestFrameAtMs: Long = 0L
+        private set
 
     fun saveCurrentCellTemplate(context: Context, cellIndex: Int, level: Int): Boolean {
         if (cellIndex !in 0..15 || level < 0) return false
@@ -123,8 +127,10 @@ object BoardRecognizer {
         }
         latestBoard = observations
         latestFingerprint = observations.map { it.fingerprint }
-        frames.incrementAndGet()
-        prefs.edit().putLong("frames_seen", frames.get())
+        val frameNumber = frames.incrementAndGet()
+        latestFrameId = frameNumber
+        latestFrameAtMs = System.currentTimeMillis()
+        prefs.edit().putLong("frames_seen", frameNumber)
             .putInt("empty_cells", observations.count { it.kind == CellKind.EMPTY })
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
@@ -136,8 +142,6 @@ object BoardRecognizer {
     private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>)
 
     private fun sampleCell(b: Bitmap, cx: Float, cy: Float, w: Float, h: Float): Sample {
-        var hash = 0L
-        var bit = 0
         var sum = 0.0
         var sumSq = 0.0
         var minL = 255
@@ -151,8 +155,6 @@ object BoardRecognizer {
             val red = Color.red(c); val green = Color.green(c); val blue = Color.blue(c)
             val l = (red * 30 + green * 59 + blue * 11) / 100
             luminanceSamples[gy * 8 + gx] = l / 255f
-            if (l > 100) hash = hash or (1L shl bit)
-            bit++
             sum += l
             sumSq += l.toDouble() * l
             minL = minOf(minL, l); maxL = maxOf(maxL, l)
@@ -186,7 +188,22 @@ object BoardRecognizer {
             spatial.add(((local - mean.toFloat() / 255f) / range * 0.5f + 0.5f).coerceIn(0f, 1f))
         }
         val features = histogram.map { it / 192f } + spatial
-        return Sample(kind, hash, confidence, features)
+        return Sample(kind, fingerprint(kind, features), confidence, features)
+    }
+
+    /**
+     * Stable per-cell signature from quantized color and spatial features.
+     * Unlike the old single brightness threshold hash, this notices changes in rat identity.
+     */
+    private fun fingerprint(kind: CellKind, features: List<Float>): Long {
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        fun mix(value: Int) {
+            hash = hash xor (value.toLong() and 0xffL)
+            hash *= 1099511628211L
+        }
+        mix(kind.ordinal)
+        for (value in features) mix((value.coerceIn(0f, 1f) * 31f).toInt())
+        return hash
     }
 
     private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
@@ -199,23 +216,28 @@ object BoardRecognizer {
     }
 
     private fun matchLevel(features: List<Float>, templates: Map<Int, List<List<Float>>>): Pair<Int, Float>? {
-        if (templates.isEmpty()) return null
-        val best = templates.flatMap { (level, samples) -> samples.map { template ->
-            var colorDistance = 0f
-            for (i in 0 until 24) {
-                val a = features[i]; val b = template[i]
-                colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
+        if (templates.isEmpty() || features.size != 40) return null
+        val ranked = templates.mapNotNull { (level, samples) ->
+            val distances = samples.filter { it.size == 40 }.map { template ->
+                var colorDistance = 0f
+                for (i in 0 until 24) {
+                    val a = features[i]; val b = template[i]
+                    colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
+                }
+                var shapeDistance = 0f
+                for (i in 24 until 40) {
+                    val delta = features[i] - template[i]
+                    shapeDistance += delta * delta
+                }
+                colorDistance + shapeDistance * 0.5f
             }
-            var shapeDistance = 0f
-            for (i in 24 until 40) {
-                val delta = features[i] - template[i]
-                shapeDistance += delta * delta
-            }
-            // Color remains the main signal; spatial shape contributes a smaller penalty.
-            level to (colorDistance + shapeDistance * 0.5f)
-        } }.minByOrNull { it.second } ?: return null
-        // Conservative cutoff: uncertain visual matches remain unclassified.
+            distances.minOrNull()?.let { level to it }
+        }.sortedBy { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        // Reject visually ambiguous matches between two different levels.
         if (best.second > 0.12f) return null
+        val secondDifferentLevel = ranked.drop(1).firstOrNull { it.first != best.first }
+        if (secondDifferentLevel != null && secondDifferentLevel.second - best.second < 0.008f) return null
         return best.first to (1f - best.second / 0.12f).coerceIn(0f, 1f)
     }
 }

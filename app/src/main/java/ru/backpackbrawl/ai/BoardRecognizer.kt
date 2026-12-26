@@ -125,8 +125,11 @@ object BoardRecognizer {
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(bmp, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
-            val matched = if (sample.kind == CellKind.OCCUPIED) matchLevel(sample.features, templates) else null
-            CellObservation(index, sample.kind, sample.fingerprint, sample.confidence,
+            // A known rat template takes precedence over an empty/uncertain heuristic.
+            val matched = matchLevel(sample.features, templates)
+            val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
+            val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
+            CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
                 matched?.first, sample.features)
         }
         latestBoard = observations

@@ -22,6 +22,7 @@ class AutoPlayController(
     private var pendingMerges: List<Pair<Int, Int>> = emptyList()
     private var moveDeadline = 0L
     private var movesMade = 0
+    private var lastProcessedFrameId = -1L
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -48,6 +49,7 @@ class AutoPlayController(
         stableFrames = 0
         waitingForMove = false
         movesMade = 0
+        lastProcessedFrameId = BoardRecognizer.latestFrameId - 1L
         onStatus("Автоигра включена. Жду стабильного распознавания поля…")
         handler.post(tickTask)
     }
@@ -62,10 +64,24 @@ class AutoPlayController(
     private fun tick() {
         val board = BoardRecognizer.latestBoard
         val fingerprint = BoardRecognizer.latestFingerprint
-        if (board.size != 16 || fingerprint.size != 16) {
+        val frameId = BoardRecognizer.latestFrameId
+        val frameAge = System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs
+        if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
             onStatus("Автоигра: ожидаю кадр с полем 4×4.")
             return
         }
+        if (frameAge > FRAME_STALE_MS) {
+            stop("Автоигра остановлена: захват экрана не присылает свежие кадры. Перезапусти захват.")
+            return
+        }
+        // Never count the same captured image several times just because the timer ticked.
+        if (frameId <= lastProcessedFrameId) {
+            if (waitingForMove && System.currentTimeMillis() > moveDeadline) {
+                stop("Автоигра остановлена: после свайпа не получено подтверждённое изменение поля.")
+            }
+            return
+        }
+        lastProcessedFrameId = frameId
 
         if (fingerprint == stableFingerprint) stableFrames++ else {
             stableFingerprint = fingerprint
@@ -157,6 +173,7 @@ class AutoPlayController(
     companion object {
         private const val POLL_MS = 250L
         private const val MOVE_TIMEOUT_MS = 6500L
+        private const val FRAME_STALE_MS = 1800L
         private const val REQUIRED_STABLE_FRAMES = 3
     }
 }

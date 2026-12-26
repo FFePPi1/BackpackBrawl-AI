@@ -186,6 +186,29 @@ class BoardStateTest {
     }
 
 
+    @Test fun transitionVerifierRejectsMisindexedObservations() {
+        val expected = BoardState(listOf(2,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val valid = (0 until 16).map { index ->
+            if (index == 0) CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 2)
+            else CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+        }
+        val misindexed = valid.toMutableList().apply {
+            this[0] = this[0].copy(index = 1)
+            this[1] = this[1].copy(index = 0)
+        }
+        assertTrue(MoveTransitionVerifier.matches(expected, valid, emptySet()))
+        assertFalse(MoveTransitionVerifier.matches(expected, misindexed, emptySet()))
+    }
+
+    @Test fun transitionVerifierRejectsExpectedBoardsThatAreNotFourByFour() {
+        val expected = BoardState(listOf(2, null, null, null))
+        val observed = (0 until 16).map { index ->
+            if (index == 0) CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 2)
+            else CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+        }
+        assertFalse(MoveTransitionVerifier.matches(expected, observed, emptySet()))
+    }
+
     @Test fun transitionVerifierRejectsMergeIndicesOutsideExpectedBoard() {
         val expected = BoardState(listOf(4,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
         val observed = (0 until 16).map { index ->

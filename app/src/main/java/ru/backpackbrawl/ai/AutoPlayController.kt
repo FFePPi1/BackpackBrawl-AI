@@ -57,6 +57,8 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
             return
         }
+        // The start button is pressed inside this app; force a safe baseline and wait for an external package event.
+        GameAccessibilityService.foregroundPackageName = appContext.packageName
         running = true
         stableFingerprint = emptyList()
         stableFrames = 0

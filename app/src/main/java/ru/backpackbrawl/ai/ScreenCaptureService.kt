@@ -15,6 +15,8 @@ import android.os.Handler
 import android.os.HandlerThread
 
 class ScreenCaptureService : Service() {
+    companion object { @Volatile var instance: ScreenCaptureService? = null }
+    private var autoPlayController: AutoPlayController? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
@@ -23,6 +25,7 @@ class ScreenCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         captureThread = HandlerThread("BrawlFrameAnalysis").also { it.start() }
         captureHandler = Handler(captureThread!!.looper)
     }
@@ -46,6 +49,17 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    fun startAutoplay() {
+        if (autoPlayController == null) {
+            autoPlayController = AutoPlayController(this) { }
+        }
+        autoPlayController?.start()
+    }
+
+    fun stopAutoplay(message: String = "Автоигра остановлена.") {
+        autoPlayController?.stop(message)
+    }
+
     private fun createNotification() {
         val channelId = "brawl_capture"
         if (Build.VERSION.SDK_INT >= 26) {
@@ -61,6 +75,9 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        autoPlayController?.stop("Захват экрана остановлен. Автоигра прекращена.")
+        autoPlayController = null
+        instance = null
         reader?.setOnImageAvailableListener(null, null)
         display?.release()
         reader?.close()

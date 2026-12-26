@@ -44,8 +44,17 @@ class AutoPlayController(
     val isRunning: Boolean get() = running
 
     fun start() {
-        if (running) return
+        if (running) {
+            publishStatus("Автоигра уже запущена. Текущий этап: анализ игрового поля.")
+            return
+        }
         val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt("guide_templates_seen", 0)
+            .putString("guide_levels_seen", "")
+            .putString("unmatched_rat_cells", "")
+            .putString("autoplay_status", "Запуск новой проверки распознавания…")
+            .apply()
         if (prefs.getInt("calibration_count", 0) != 16) {
             publishStatus("Автоигра не запущена: сначала откалибруй все 16 клеток.")
             return

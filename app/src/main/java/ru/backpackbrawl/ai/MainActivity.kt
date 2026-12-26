@@ -13,6 +13,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -119,7 +121,7 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else toast("Разрешение наложения уже выдано")
         }
-        addButton(root, "ПРОВЕРИТЬ ЗАХВАТ И СЕТКУ (тестовый снимок)") { showCaptureDiagnostics() }
+        addButton(root, "ПРОВЕРИТЬ ЗАХВАТ И СЕТКУ (тестовый снимок)") { startCaptureDiagnostic() }
         addButton(root, "Диагностика распознанных клеток 4×4") { showBoardDiagnostics() }
         addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
         addButton(root, "ЗАПУСТИТЬ АВТОИГРУ (откроет игру автоматически)") {
@@ -169,6 +171,9 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
         }
         if (intent?.getBooleanExtra("stop_autoplay", false) == true) ScreenCaptureService.instance?.stopAutoplay("Автоигра остановлена из уведомления.")
+        if (intent?.getBooleanExtra("show_capture_diagnostics", false) == true) {
+            window.decorView.post { showCaptureDiagnostics() }
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -179,7 +184,45 @@ class MainActivity : Activity() {
                 ScreenCaptureService.instance?.stopAutoplay("Автоигра остановлена из уведомления.")
                 intent.removeExtra("stop_autoplay")
             }
+            if (intent.getBooleanExtra("show_capture_diagnostics", false)) {
+                intent.removeExtra("show_capture_diagnostics")
+                window.decorView.post { showCaptureDiagnostics() }
+            }
         }
+    }
+
+    private fun startCaptureDiagnostic() {
+        val capture = ScreenCaptureService.instance
+        if (capture == null) {
+            status.text = "Тест невозможен: сначала запусти разрешение захвата экрана."
+            showCaptureDiagnostics()
+            return
+        }
+        val gamePackage = prefs.getString("game_package", null)
+        if (gamePackage.isNullOrBlank()) {
+            status.text = "Тест невозможен: сначала выбери игру."
+            showCaptureDiagnostics()
+            return
+        }
+        val accessibility = GameAccessibilityService.instance
+        if (accessibility == null) {
+            status.text = "Тест невозможен: включи службу специальных возможностей."
+            showCaptureDiagnostics()
+            return
+        }
+        status.text = "Открываю игру на 2 секунды, сохраняю именно игровой кадр и вернусь с диагностикой…"
+        if (!accessibility.launchGameForAutoplay(gamePackage)) {
+            status.text = "Не удалось открыть выбранную игру для теста."
+            showCaptureDiagnostics()
+            return
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            val backToBot = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("show_capture_diagnostics", true)
+            }
+            startActivity(backToBot)
+        }, 2400L)
     }
 
     private fun showCaptureDiagnostics() {
@@ -195,13 +238,13 @@ class MainActivity : Activity() {
         }
         val bitmap = BoardRecognizer.latestFrameBitmap
         val board = BoardRecognizer.latestBoard
-        val captureAge = if (BoardRecognizer.latestCaptureAtMs > 0L)
-            "${(System.currentTimeMillis() - BoardRecognizer.latestCaptureAtMs).coerceAtLeast(0L)} мс назад"
-        else "нет"
+        val captureAge = if (BoardRecognizer.latestPreviewAtMs > 0L)
+            "${(System.currentTimeMillis() - BoardRecognizer.latestPreviewAtMs).coerceAtLeast(0L)} мс назад"
+        else "игровой кадр ещё не сохранён"
         val statusText = buildString {
             append("Захват: ${if (ScreenCaptureService.instance != null) "служба работает" else "служба НЕ запущена"}\n")
             append("Кадров получено: ${BoardRecognizer.latestCaptureCount}\n")
-            append("Последний кадр: $captureAge\n")
+            append("Последний снимок ИГРЫ: $captureAge\n")
             append("Размер экрана захвата: ${BoardRecognizer.latestCaptureWidth}×${BoardRecognizer.latestCaptureHeight}\n")
             append("Подготовка снимка: ${BoardRecognizer.latestCaptureError}\n")
             append("Точки калибровки: ${points.size}/16 (сохранено: ${prefs.getInt("calibration_count", 0)}/16)\n")

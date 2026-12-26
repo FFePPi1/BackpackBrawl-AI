@@ -127,6 +127,10 @@ class AutoPlayController(
     }
 
     private fun tick() {
+        if (GameAccessibilityService.instance == null) {
+            stop("Автоигра остановлена: служба специальных возможностей отключена.")
+            return
+        }
         val foreground = GameAccessibilityService.foregroundPackageName
         val systemSurface = foreground?.let {
             it.contains("systemui", ignoreCase = true) ||

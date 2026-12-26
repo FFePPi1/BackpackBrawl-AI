@@ -38,9 +38,14 @@ object BoardRecognizer {
     @Volatile var latestSnapshot: BoardSnapshot? = null
         private set
 
-    fun saveCurrentCellTemplate(context: Context, cellIndex: Int, level: Int): Boolean {
+    fun saveCurrentCellTemplate(
+        context: Context,
+        cellIndex: Int,
+        level: Int,
+        observedBoard: List<CellObservation> = latestBoard
+    ): Boolean {
         if (cellIndex !in 0..15 || level < 0) return false
-        val cell = latestBoard.getOrNull(cellIndex) ?: return false
+        val cell = observedBoard.getOrNull(cellIndex) ?: return false
         if (cell.kind != CellKind.OCCUPIED || cell.features.isEmpty()) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val levels = prefs.getString("rat_template_levels", "")!!.split(",")
@@ -55,10 +60,6 @@ object BoardRecognizer {
             .putString(key, combined)
             .putString("rat_template_levels", levels.sorted().joinToString(","))
             .apply()
-        latestBoard = latestBoard.map { observation ->
-            if (observation.index == cellIndex) observation.copy(level = level, confidence = 1f)
-            else observation
-        }
         return true
     }
 

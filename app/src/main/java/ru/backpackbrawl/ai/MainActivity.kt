@@ -63,12 +63,20 @@ class MainActivity : Activity() {
                 ?.plus(1)
             ?: 0
         gamePicker.setSelection(selectedIndex)
+        // Do not erase the saved game when Android emits the spinner's initial
+        // placeholder callback while the screen is being created.
+        var firstPickerCallback = true
         gamePicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                if (position == 0) prefs.edit().remove("game_package").apply()
-                else gameApps.getOrNull(position - 1)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
+                firstPickerCallback = false
+                if (position > 0) {
+                    gameApps.getOrNull(position - 1)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
+                }
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        if (savedGamePackage == null && selectedIndex > 0) {
+            gameApps.getOrNull(selectedIndex - 1)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
         }
         root.addView(gamePicker)
         addButton(root, "1. Разрешение специальных возможностей") {
@@ -111,7 +119,7 @@ class MainActivity : Activity() {
         }
         addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
         addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
-        addButton(root, "ЗАПУСТИТЬ АВТОИГРУ") {
+        addButton(root, "ЗАПУСТИТЬ АВТОИГРУ (откроет игру автоматически)") {
             val capture = ScreenCaptureService.instance
             if (capture == null) status.text = "Сначала запусти захват экрана."
             else { capture.startAutoplay(); status.text = prefs.getString("autoplay_status", "Запуск автоигры…") }

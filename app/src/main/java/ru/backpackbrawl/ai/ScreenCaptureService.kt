@@ -101,13 +101,16 @@ class ScreenCaptureService : Service() {
         autoPlayController = null
         instance = null
         reader?.setOnImageAvailableListener(null, null)
-        display?.release()
-        reader?.close()
-        try { projection?.stop() } catch (_: Exception) { }
         if (projectionCallbackRegistered) {
             try { projection?.unregisterCallback(projectionCallback) } catch (_: Exception) { }
             projectionCallbackRegistered = false
         }
+        display?.release()
+        display = null
+        reader?.close()
+        reader = null
+        try { projection?.stop() } catch (_: Exception) { }
+        projection = null
         captureThread?.quitSafely()
         captureThread = null
         captureHandler = null

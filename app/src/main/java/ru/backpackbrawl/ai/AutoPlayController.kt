@@ -226,18 +226,6 @@ class AutoPlayController(
             return
         }
 
-        val templateLevels = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-            .getString("rat_template_levels", "").orEmpty()
-        if (templateLevels.isBlank()) {
-            val firstRat = board.firstOrNull { it.kind == CellKind.OCCUPIED && it.features.size == 40 }
-            if (firstRat != null && BoardRecognizer.saveCurrentCellTemplate(appContext, firstRat.index, 0, board)) {
-                stableFingerprint = emptyList()
-                stableFrames = 0
-                publishStatus("Первый образец принят за уровень 0. Дальше новые уровни будут обучаться по факту слияний.")
-                return
-            }
-        }
-
         // A live game board cannot legitimately contain zero rats. Treat an all-empty
         // recognition result as a vision failure, never as a genuine no-moves/game-over state.
         if (board.none { it.kind == CellKind.OCCUPIED }) {

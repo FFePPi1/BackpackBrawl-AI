@@ -185,4 +185,15 @@ class BoardStateTest {
         assertFalse(MoveTransitionVerifier.matches(expected, missing, emptySet()))
     }
 
+
+    @Test fun transitionVerifierRejectsMergeIndicesOutsideExpectedBoard() {
+        val expected = BoardState(listOf(4,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val observed = (0 until 16).map { index ->
+            if (index == 0) CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 4)
+            else CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+        }
+        assertFalse(MoveTransitionVerifier.matches(expected, observed, setOf(7)))
+        assertFalse(MoveTransitionVerifier.matches(expected, observed, setOf(16)))
+        assertTrue(MoveTransitionVerifier.matches(expected, observed, setOf(0)))
+    }
 }

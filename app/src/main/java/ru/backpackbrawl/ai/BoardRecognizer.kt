@@ -47,6 +47,42 @@ object BoardRecognizer {
         return true
     }
 
+    /**
+     * Learns the appearance of newly-created levels from the known merge result.
+     * The game rules tell us which cells must contain level+1 after a settled swipe.
+     */
+    fun learnPredictedMerges(context: Context, mergedCells: List<Pair<Int, Int>>): Int {
+        if (mergedCells.isEmpty()) return 0
+        val current = latestBoard
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val levels = (prefs.getString("rat_template_levels", "") ?: "")
+            .split(",").filter { it.isNotBlank() }.toMutableSet()
+        val updates = HashMap<Int, Int>()
+        var learned = 0
+        for ((index, level) in mergedCells.distinct()) {
+            val cell = current.getOrNull(index) ?: continue
+            if (cell.kind != CellKind.OCCUPIED || cell.features.size != 40) continue
+            val key = "rat_template_$level"
+            val sample = cell.features.joinToString(",")
+            val previous = prefs.getString(key, "") ?: ""
+            // Avoid storing the same frame repeatedly as multiple identical templates.
+            val alreadyPresent = previous.split("|").any { it == sample }
+            if (!alreadyPresent) {
+                prefs.edit().putString(key, if (previous.isBlank()) sample else "$previous|$sample").apply()
+            }
+            levels.add(level.toString())
+            updates[index] = level
+            learned++
+        }
+        prefs.edit().putString("rat_template_levels", levels.sorted().joinToString(",")).apply()
+        if (updates.isNotEmpty()) {
+            latestBoard = current.map { observation ->
+                updates[observation.index]?.let { observation.copy(level = it, confidence = 1f) } ?: observation
+            }
+        }
+        return learned
+    }
+
     fun observe(image: Image) {
         val ctx = AppContext.instance ?: return
         val prefs = ctx.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)

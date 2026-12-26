@@ -50,18 +50,23 @@ class MainActivity : Activity() {
         root.addView(gamePickerTitle)
         val gamePicker = Spinner(this)
         val pickerAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item,
-            gameApps.map { "${it.label} (${it.packageName})" }).apply {
+            listOf("— выбери приложение —") + gameApps.map { "${it.label} (${it.packageName})" }).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         gamePicker.adapter = pickerAdapter
         val savedGamePackage = prefs.getString("game_package", null)
         val selectedIndex = gameApps.indexOfFirst { it.packageName == savedGamePackage }
             .takeIf { it >= 0 }
+            ?.plus(1)
             ?: gameApps.indexOfFirst { it.label.contains("Backpack Brawl", ignoreCase = true) }
-        if (selectedIndex >= 0) gamePicker.setSelection(selectedIndex)
+                .takeIf { it >= 0 }
+                ?.plus(1)
+            ?: 0
+        gamePicker.setSelection(selectedIndex)
         gamePicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                gameApps.getOrNull(position)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
+                if (position == 0) prefs.edit().remove("game_package").apply()
+                else gameApps.getOrNull(position - 1)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }

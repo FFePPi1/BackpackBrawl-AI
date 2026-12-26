@@ -161,6 +161,12 @@ class AutoPlayController(
                 return
             }
             val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges)
+            val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+            stats.edit()
+                .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
+                .putInt("autoplay_verified_merges", stats.getInt("autoplay_verified_merges", 0) + pendingMerges.size)
+                .putInt("autoplay_learned_samples", stats.getInt("autoplay_learned_samples", 0) + learned)
+                .apply()
             waitingForMove = false
             expectedBoardAfterMove = null
             publishStatus("Поле изменилось и прошло проверку модели. Новых уровней обучено: $learned. Проверяю следующий ход…")

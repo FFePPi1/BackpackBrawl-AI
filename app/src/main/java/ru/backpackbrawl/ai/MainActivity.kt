@@ -105,7 +105,7 @@ class MainActivity : Activity() {
             } else toast("Не удалось сохранить: сначала запусти захват и дождись распознавания занятой клетки")
         }
         addButton(root, "Статус ИИ") {
-            status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }} • Кадров: ${prefs.getLong("frames_seen",0)}\nАвтоигра: ${prefs.getString("autoplay_status","ещё не запускалась")}"
+            status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }} • Кадров: ${prefs.getLong("frames_seen",0)}\nХоды: ${prefs.getInt("autoplay_moves",0)} • Подтверждено: ${prefs.getInt("autoplay_verified_moves",0)} • Слияния: ${prefs.getInt("autoplay_verified_merges",0)} • Новые образцы: ${prefs.getInt("autoplay_learned_samples",0)}\nАвтоигра: ${prefs.getString("autoplay_status","ещё не запускалась")}"
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)

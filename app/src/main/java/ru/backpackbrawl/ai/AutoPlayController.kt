@@ -95,10 +95,15 @@ class AutoPlayController(
         appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .putString("autoplay_status", message)
             .apply()
+        if (running) updateRunningNotification(message)
         onStatus(message)
     }
 
     private fun showRunningNotification() {
+        updateRunningNotification("Запускаю выбранную игру…")
+    }
+
+    private fun updateRunningNotification(message: String) {
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -120,14 +125,14 @@ class AutoPlayController(
             Notification.Builder(appContext)
         }.setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Backpack Brawl AI — автоигра")
-            .setContentText("Бот управляет игрой. Нажми «Остановить», чтобы прекратить.")
+            .setContentText(message.take(180))
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Остановить", stopPending)
             .build()
         try {
             manager.notify(AUTO_NOTIFICATION, notification)
         } catch (_: SecurityException) {
-            publishStatus("Автоигра запущена, но Android не разрешил уведомление остановки. Остановить можно кнопкой в приложении.")
+            // Status remains available in the app diagnostics screen.
         }
     }
 

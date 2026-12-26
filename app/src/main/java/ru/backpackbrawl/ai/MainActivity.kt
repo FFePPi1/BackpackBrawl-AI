@@ -65,10 +65,8 @@ class MainActivity : Activity() {
         gamePicker.setSelection(selectedIndex)
         // Do not erase the saved game when Android emits the spinner's initial
         // placeholder callback while the screen is being created.
-        var firstPickerCallback = true
         gamePicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                firstPickerCallback = false
                 if (position > 0) {
                     gameApps.getOrNull(position - 1)?.let { prefs.edit().putString("game_package", it.packageName).apply() }
                 }

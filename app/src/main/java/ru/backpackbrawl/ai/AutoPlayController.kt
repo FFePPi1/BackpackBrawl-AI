@@ -247,7 +247,7 @@ class AutoPlayController(
         if (decoded == null) {
             val unknownCells = board.filter { it.kind == CellKind.UNKNOWN }.map { it.index + 1 }
             val unknownRats = board.filter { it.kind == CellKind.OCCUPIED && it.level == null }.map { it.index + 1 }
-            stop("Автоигра на паузе: не могу безопасно определить поле. Неясные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}; крысы без уровня: ${unknownRats.joinToString().ifBlank { "нет" }}. Нужен образец начального уровня или проверка распознавания.")
+            stop("Автоигра на паузе: не могу безопасно определить поле. Неясные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}; крысы без уровня: ${unknownRats.joinToString().ifBlank { "нет" }}. Автоматическое распознавание пока не уверено в уровнях; требуется улучшение классификатора.")
             return
         }
 

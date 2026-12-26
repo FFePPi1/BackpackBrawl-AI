@@ -78,10 +78,19 @@ class MainActivity : Activity() {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
         }
-        addButton(root, "3. Калибровка 16 клеток") {
+        addButton(root, "3. Открыть игру и разметить 16 клеток") {
+            val gamePackage = prefs.getString("game_package", null)
             val service = GameAccessibilityService.instance
-            if (service == null) toast("Сначала включи службу специальных возможностей")
-            else service.beginCalibration()
+            if (gamePackage.isNullOrBlank()) {
+                toast("Сначала выбери Backpack Brawl в списке игровых приложений")
+            } else if (service == null) {
+                toast("Сначала включи службу специальных возможностей")
+            } else {
+                status.text = "Открываю игру. Через секунду появится прозрачная разметка поверх поля."
+                if (!service.launchGameAndBeginCalibration(gamePackage)) {
+                    status.text = "Не удалось открыть выбранную игру. Проверь выбор приложения."
+                }
+            }
         }
         addButton(root, "Проверить калибровку") {
             val count = prefs.getInt("calibration_count", 0)

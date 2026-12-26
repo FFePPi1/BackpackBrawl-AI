@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 
 class MainActivity : Activity() {
@@ -62,6 +63,7 @@ class MainActivity : Activity() {
             } else toast("Разрешение наложения уже выдано")
         }
         addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
+        addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
 
         val trainingTitle = TextView(this).apply {
             text = "Обучение распознавания крыс"
@@ -94,9 +96,32 @@ class MainActivity : Activity() {
         addButton(root, "Статус ИИ") {
             status.text = "Точки: ${prefs.getInt("calibration_count",0)}/16 • Образцов уровней: ${(prefs.getString("rat_template_levels","") ?: "").split(",").count { it.isNotBlank() }} • Кадров: ${prefs.getLong("frames_seen",0)}"
         }
-        setContentView(root)
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
+        setContentView(scroll)
     }
 
+    private fun calculateBestMove() {
+        val observed = BoardRecognizer.latestBoard
+        if (observed.size != 16) { status.text = "Сначала дождись распознавания поля 4×4."; return }
+        if (observed.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
+            status.text = "Ход не рассчитан: есть неизвестные клетки или нераспознанные уровни. Уточни образцы и повтори."
+            return
+        }
+        val model = BoardState(observed.map { cell -> when (cell.kind) {
+            CellKind.EMPTY -> null
+            CellKind.OCCUPIED -> cell.level
+            CellKind.UNKNOWN -> null
+        } })
+        val plan = AiEngine(this).chooseMove(model)
+        if (plan == null) { status.text = "Допустимых ходов нет: проверены все четыре направления."; return }
+        val direction = when (plan.direction) {
+            MoveDirection.LEFT -> "ВЛЕВО"
+            MoveDirection.RIGHT -> "ВПРАВО"
+            MoveDirection.UP -> "ВВЕРХ"
+            MoveDirection.DOWN -> "ВНИЗ"
+        }
+        status.text = "Рекомендация ИИ: $direction\nСлияний: ${plan.result.merges} • Пустых клеток после хода: ${plan.result.board.emptyCount()}\nОценка хода: ${plan.score}\nПосле свайпа нужно заново считать поле — появление новых крыс случайно."
+    }
     private fun showBoardDiagnostics() {
         val board = BoardRecognizer.latestBoard
         if (board.size != 16) {

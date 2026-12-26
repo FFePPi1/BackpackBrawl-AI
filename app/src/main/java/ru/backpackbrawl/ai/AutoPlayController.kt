@@ -30,6 +30,7 @@ class AutoPlayController(
     private var moveDeadline = 0L
     private var movesMade = 0
     private var lastProcessedFrameId = -1L
+    private var foregroundDeadline = 0L
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -63,6 +64,7 @@ class AutoPlayController(
         movesMade = 0
         expectedBoardAfterMove = null
         lastProcessedFrameId = initialSnapshot.frameId - 1L
+        foregroundDeadline = System.currentTimeMillis() + FOREGROUND_SWITCH_TIMEOUT_MS
         showRunningNotification()
         publishStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
         handler.postDelayed(tickTask, START_DELAY_MS)
@@ -123,6 +125,20 @@ class AutoPlayController(
     }
 
     private fun tick() {
+        val foreground = GameAccessibilityService.foregroundPackageName
+        val systemSurface = foreground?.let {
+            it.contains("systemui", ignoreCase = true) ||
+                it.contains("launcher", ignoreCase = true) ||
+                it.contains("permissioncontroller", ignoreCase = true)
+        } ?: true
+        if (foreground.isNullOrBlank() || foreground == appContext.packageName || systemSurface) {
+            if (System.currentTimeMillis() > foregroundDeadline) {
+                stop("Автоигра остановлена: не обнаружено открытое игровое приложение. Открой игру и запусти автоигру снова.")
+            } else {
+                publishStatus("Переключись в игру. Пока другое приложение не подтверждено, свайпы не отправляются.")
+            }
+            return
+        }
         val snapshot = BoardRecognizer.latestSnapshot
         if (snapshot == null) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
@@ -275,6 +291,7 @@ class AutoPlayController(
     companion object {
         private const val POLL_MS = 250L
         private const val START_DELAY_MS = 5000L
+        private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L
         private const val REQUIRED_STABLE_FRAMES = 3

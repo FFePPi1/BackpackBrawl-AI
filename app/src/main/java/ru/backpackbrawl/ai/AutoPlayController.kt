@@ -32,6 +32,7 @@ class AutoPlayController(
     private var lastProcessedFrameId = -1L
     private var foregroundDeadline = 0L
     private var targetGamePackage: String? = null
+    private var gameForegroundSinceMs = 0L
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -58,26 +59,25 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
             return
         }
-        val initialSnapshot = BoardRecognizer.latestSnapshot
-        if (initialSnapshot == null || System.currentTimeMillis() - initialSnapshot.capturedAtMs > FRAME_STALE_MS) {
-            publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
-            return
-        }
+        val accessibility = GameAccessibilityService.instance
         // Freeze the selected package for this session. The picker cannot redirect active swipes.
         targetGamePackage = selectedGamePackage
-        // The start button is pressed inside this app; wait for the selected package.
-        GameAccessibilityService.foregroundPackageName = appContext.packageName
         running = true
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
         movesMade = 0
         expectedBoardAfterMove = null
-        lastProcessedFrameId = initialSnapshot.frameId - 1L
+        lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
+        gameForegroundSinceMs = 0L
         foregroundDeadline = System.currentTimeMillis() + FOREGROUND_SWITCH_TIMEOUT_MS
         showRunningNotification()
-        publishStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
-        handler.postDelayed(tickTask, START_DELAY_MS)
+        if (!accessibility.launchGameForAutoplay(selectedGamePackage)) {
+            stop("Не удалось открыть выбранную игру. Проверь, что она установлена и выбрана в списке.")
+            return
+        }
+        publishStatus("Открываю Backpack Brawl. После появления поля начну проверять клетки и выбирать ходы.")
+        handler.postDelayed(tickTask, GAME_LAUNCH_SETTLE_MS)
     }
 
     fun stop(message: String = "Автоигра остановлена.") {
@@ -86,6 +86,7 @@ class AutoPlayController(
         waitingForMove = false
         expectedBoardAfterMove = null
         targetGamePackage = null
+        gameForegroundSinceMs = 0L
         hideRunningNotification()
         publishStatus(message)
     }
@@ -144,15 +145,20 @@ class AutoPlayController(
         // Freeze the selected package for the whole run; changing the picker cannot redirect active swipes.
         if (targetGamePackage.isNullOrBlank() || foreground != targetGamePackage) {
             if (System.currentTimeMillis() > foregroundDeadline) {
-                stop("Автоигра остановлена: выбранное игровое приложение не на переднем плане. Открой Backpack Brawl и запусти автоигру снова.")
+                stop("Не удалось вывести выбранную игру на экран. Автоигра остановлена без свайпов.")
             } else {
-                publishStatus("Ожидаю выбранную игру Backpack Brawl. В другие приложения свайпы не отправляются.")
+                publishStatus("Запускаю выбранную игру и жду её появления на экране…")
             }
             return
         }
+        if (gameForegroundSinceMs == 0L) gameForegroundSinceMs = System.currentTimeMillis()
         val snapshot = BoardRecognizer.latestSnapshot
         if (snapshot == null) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
+            return
+        }
+        if (snapshot.capturedAtMs < gameForegroundSinceMs) {
+            publishStatus("Игра открыта. Жду первый кадр именно игрового поля…")
             return
         }
         val board = snapshot.board
@@ -291,7 +297,7 @@ class AutoPlayController(
 
     companion object {
         private const val POLL_MS = 250L
-        private const val START_DELAY_MS = 5000L
+        private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L

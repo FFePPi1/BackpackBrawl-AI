@@ -83,7 +83,7 @@ class MainActivity : Activity() {
         addButton(root, "1. Разрешение специальных возможностей") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        addButton(root, "2. Разрешение захвата экрана") {
+        addButton(root, "2. Захват экрана — выбери «Весь экран»") {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
         }

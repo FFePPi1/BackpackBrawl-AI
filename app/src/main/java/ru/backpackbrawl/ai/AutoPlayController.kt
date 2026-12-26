@@ -48,11 +48,11 @@ class AutoPlayController(
             return
         }
         if (GameAccessibilityService.instance == null) {
-            onStatus("Автоигра не запущена: включи службу специальных возможностей.")
+            publishStatus("Автоигра не запущена: включи службу специальных возможностей.")
             return
         }
         if (BoardRecognizer.latestFrameAtMs == 0L || System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs > FRAME_STALE_MS) {
-            onStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
+            publishStatus("Автоигра не запущена: сначала включи захват экрана и дождись изображения поля.")
             return
         }
         running = true
@@ -63,7 +63,7 @@ class AutoPlayController(
         expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestFrameId - 1L
         showRunningNotification()
-        onStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
+        publishStatus("Автоигра включена. Переключись в игру в течение 5 секунд — затем начнётся управление.")
         handler.postDelayed(tickTask, START_DELAY_MS)
     }
 
@@ -73,7 +73,7 @@ class AutoPlayController(
         waitingForMove = false
         expectedBoardAfterMove = null
         hideRunningNotification()
-        onStatus(message)
+        publishStatus(message)
     }
 
     private fun publishStatus(message: String) {
@@ -123,7 +123,7 @@ class AutoPlayController(
         val frameId = BoardRecognizer.latestFrameId
         val frameAge = System.currentTimeMillis() - BoardRecognizer.latestFrameAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
-            onStatus("Автоигра: ожидаю кадр с полем 4×4.")
+            publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
             return
         }
         if (frameAge > FRAME_STALE_MS) {
@@ -144,7 +144,7 @@ class AutoPlayController(
             stableFrames = 1
         }
         if (stableFrames < REQUIRED_STABLE_FRAMES) {
-            onStatus("Автоигра: проверяю стабильность поля ($stableFrames/$REQUIRED_STABLE_FRAMES).")
+            publishStatus("Автоигра: проверяю стабильность поля ($stableFrames/$REQUIRED_STABLE_FRAMES).")
             return
         }
 
@@ -152,7 +152,7 @@ class AutoPlayController(
             if (fingerprint == beforeFingerprint) {
                 if (System.currentTimeMillis() > moveDeadline) {
                     stop("Автоигра остановлена: после свайпа поле не изменилось. Проверь координаты калибровки и правила игры.")
-                } else onStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
+                } else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
                 return
             }
             val expected = expectedBoardAfterMove
@@ -163,7 +163,7 @@ class AutoPlayController(
             val learned = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges)
             waitingForMove = false
             expectedBoardAfterMove = null
-            onStatus("Поле изменилось и прошло проверку модели. Новых уровней обучено: $learned. Проверяю следующий ход…")
+            publishStatus("Поле изменилось и прошло проверку модели. Новых уровней обучено: $learned. Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
             stableFrames = 0
@@ -177,7 +177,7 @@ class AutoPlayController(
             if (firstRat != null && BoardRecognizer.saveCurrentCellTemplate(appContext, firstRat.index, 0)) {
                 stableFingerprint = emptyList()
                 stableFrames = 0
-                onStatus("Первый образец принят за уровень 0. Дальше новые уровни будут обучаться по факту слияний.")
+                publishStatus("Первый образец принят за уровень 0. Дальше новые уровни будут обучаться по факту слияний.")
                 return
             }
         }
@@ -217,7 +217,7 @@ class AutoPlayController(
             .putInt("autoplay_moves", movesMade)
             .putString("autoplay_last_direction", plan.direction.name)
             .apply()
-        onStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
+        publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
     }
 
     /**

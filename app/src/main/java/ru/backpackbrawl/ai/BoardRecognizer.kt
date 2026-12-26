@@ -32,6 +32,8 @@ object BoardRecognizer {
         private set
     @Volatile var latestCaptureAtMs: Long = 0L
         private set
+    @Volatile var latestPreviewAtMs: Long = 0L
+        private set
     @Volatile var latestCaptureWidth: Int = 0
         private set
     @Volatile var latestCaptureHeight: Int = 0
@@ -118,16 +120,22 @@ object BoardRecognizer {
         latestCaptureWidth = image.width
         latestCaptureHeight = image.height
         latestCaptureError = "Кадр получен"
-        try {
-            latestFrameBitmap = makeDiagnosticPreview(image)
-        } catch (error: Exception) {
-            latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
-        }
         val ctx = AppContext.instance ?: run {
             latestCaptureError = "Кадр есть, но AppContext недоступен"
             return
         }
         val prefs = ctx.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val selectedGame = prefs.getString("game_package", null)
+        // Keep the diagnostic preview from the selected game, not from the bot screen
+        // after the user returns here to inspect it.
+        if (!selectedGame.isNullOrBlank() && GameAccessibilityService.foregroundPackageName == selectedGame) {
+            try {
+                latestFrameBitmap = makeDiagnosticPreview(image)
+                latestPreviewAtMs = latestCaptureAtMs
+            } catch (error: Exception) {
+                latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
         val raw = prefs.getString("grid_points", null) ?: return
         val pts = raw.split(";").mapNotNull { s ->
             s.split(",").takeIf { it.size == 2 }?.let {

@@ -200,13 +200,13 @@ class BoardStateTest {
         assertFalse(MoveTransitionVerifier.matches(expected, misindexed, emptySet()))
     }
 
-    @Test fun transitionVerifierRejectsExpectedBoardsThatAreNotFourByFour() {
-        val expected = BoardState(listOf(2, null, null, null))
-        val observed = (0 until 16).map { index ->
-            if (index == 0) CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 2)
-            else CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+    @Test fun boardStateRejectsBoardsThatAreNotFourByFour() {
+        try {
+            BoardState(listOf(2, null, null, null))
+            fail("A board with fewer than 16 cells must be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected: invalid board dimensions are rejected at construction.
         }
-        assertFalse(MoveTransitionVerifier.matches(expected, observed, emptySet()))
     }
 
     @Test fun transitionVerifierRejectsMergeIndicesOutsideExpectedBoard() {

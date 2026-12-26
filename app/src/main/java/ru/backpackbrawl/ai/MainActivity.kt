@@ -25,7 +25,6 @@ class MainActivity : Activity() {
     private lateinit var cellInput: EditText
     private lateinit var levelInput: EditText
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
-    private lateinit var autoPlay: AutoPlayController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +35,6 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; text = "Backpack Brawl AI • прототип 0.2.0"; setPadding(0,0,0,24) }
         root.addView(status)
-        autoPlay = AutoPlayController(this) { message -> if (::status.isInitialized) status.text = message }
         addButton(root, "1. Разрешение специальных возможностей") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -68,8 +66,15 @@ class MainActivity : Activity() {
         }
         addButton(root, "Диагностика поля 4×4") { showBoardDiagnostics() }
         addButton(root, "Рассчитать лучший ход") { calculateBestMove() }
-        addButton(root, "ЗАПУСТИТЬ АВТОИГРУ") { autoPlay.start() }
-        addButton(root, "ОСТАНОВИТЬ АВТОИГРУ") { autoPlay.stop() }
+        addButton(root, "ЗАПУСТИТЬ АВТОИГРУ") {
+            val capture = ScreenCaptureService.instance
+            if (capture == null) status.text = "Сначала запусти захват экрана."
+            else { capture.startAutoplay(); status.text = prefs.getString("autoplay_status", "Запуск автоигры…") }
+        }
+        addButton(root, "ОСТАНОВИТЬ АВТОИГРУ") {
+            ScreenCaptureService.instance?.stopAutoplay()
+            status.text = prefs.getString("autoplay_status", "Автоигра остановлена.")
+        }
 
         val trainingTitle = TextView(this).apply {
             text = "Обучение распознавания крыс"
@@ -107,7 +112,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
         }
-        if (intent?.getBooleanExtra("stop_autoplay", false) == true) autoPlay.stop("Автоигра остановлена из уведомления.")
+        if (intent?.getBooleanExtra("stop_autoplay", false) == true) ScreenCaptureService.instance?.stopAutoplay("Автоигра остановлена из уведомления.")
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -115,15 +120,10 @@ class MainActivity : Activity() {
         if (intent != null) {
             setIntent(intent)
             if (intent.getBooleanExtra("stop_autoplay", false)) {
-                autoPlay.stop("Автоигра остановлена из уведомления.")
+                ScreenCaptureService.instance?.stopAutoplay("Автоигра остановлена из уведомления.")
                 intent.removeExtra("stop_autoplay")
             }
         }
-    }
-
-    override fun onDestroy() {
-        if (::autoPlay.isInitialized) autoPlay.stop("Автоигра остановлена при закрытии панели.")
-        super.onDestroy()
     }
 
     private fun calculateBestMove() {

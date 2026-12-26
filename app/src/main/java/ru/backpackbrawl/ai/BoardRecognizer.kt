@@ -114,6 +114,10 @@ object BoardRecognizer {
         return learned
     }
 
+    fun recordCaptureFailure(message: String) {
+        latestCaptureError = message
+    }
+
     fun observe(image: Image) {
         latestCaptureCount = captures.incrementAndGet()
         latestCaptureAtMs = System.currentTimeMillis()

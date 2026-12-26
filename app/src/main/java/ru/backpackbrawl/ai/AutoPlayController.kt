@@ -50,17 +50,14 @@ class AutoPlayController(
             publishStatus("Автоигра не запущена: сначала откалибруй все 16 клеток.")
             return
         }
-        if (GameAccessibilityService.instance == null) {
+        val accessibility = GameAccessibilityService.instance
+        if (accessibility == null) {
             publishStatus("Автоигра не запущена: включи службу специальных возможностей.")
             return
         }
         val selectedGamePackage = prefs.getString("game_package", null)
         if (selectedGamePackage.isNullOrBlank()) {
             publishStatus("Автоигра не запущена: сначала выбери Backpack Brawl в списке игровых приложений.")
-            return
-        }
-        val accessibility = GameAccessibilityService.instance ?: run {
-            publishStatus("Автоигра не запущена: служба специальных возможностей отключилась. Включи её и повтори запуск.")
             return
         }
         // Freeze the selected package for this session. The picker cannot redirect active swipes.
@@ -75,7 +72,7 @@ class AutoPlayController(
         gameForegroundSinceMs = 0L
         foregroundDeadline = System.currentTimeMillis() + FOREGROUND_SWITCH_TIMEOUT_MS
         showRunningNotification()
-        if (!accessibility.launchGameForAutoplay(selectedGamePackage)) {
+        if (accessibility?.launchGameForAutoplay(selectedGamePackage) != true) {
             stop("Не удалось открыть выбранную игру. Проверь, что она установлена и выбрана в списке.")
             return
         }

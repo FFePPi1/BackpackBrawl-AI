@@ -46,6 +46,54 @@ class BoardStateTest {
         assertEquals(7, result.board[3,0])
     }
 
+    @Test fun mergeDestinationsAreCorrectForEveryLineInAllDirections() {
+        val horizontal = BoardState(listOf(
+            4,4,null,null,
+            5,5,null,null,
+            6,6,null,null,
+            7,7,null,null
+        ))
+        val left = horizontal.move(MoveDirection.LEFT)
+        val right = horizontal.move(MoveDirection.RIGHT)
+        assertEquals(listOf(0,4,8,12), left.mergedIndices)
+        assertEquals(listOf(3,7,11,15), right.mergedIndices)
+
+        val vertical = BoardState(listOf(
+            4,5,6,7,
+            4,5,6,7,
+            null,null,null,null,
+            null,null,null,null
+        ))
+        val up = vertical.move(MoveDirection.UP)
+        val down = vertical.move(MoveDirection.DOWN)
+        assertEquals(listOf(0,1,2,3), up.mergedIndices)
+        assertEquals(listOf(12,13,14,15), down.mergedIndices)
+        assertEquals(4, left.merges)
+        assertEquals(4, right.merges)
+        assertEquals(4, up.merges)
+        assertEquals(4, down.merges)
+    }
+
+    @Test fun separatedEqualTilesMergeAfterCompressionInAllDirections() {
+        val horizontal = BoardState(listOf(
+            9,null,9,null,
+            null,null,null,null,
+            null,null,null,null,
+            null,null,null,null
+        ))
+        assertEquals(0, horizontal.move(MoveDirection.LEFT).mergedIndices.single())
+        assertEquals(3, horizontal.move(MoveDirection.RIGHT).mergedIndices.single())
+
+        val vertical = BoardState(listOf(
+            9,null,null,null,
+            null,null,null,null,
+            9,null,null,null,
+            null,null,null,null
+        ))
+        assertEquals(0, vertical.move(MoveDirection.UP).mergedIndices.single())
+        assertEquals(12, vertical.move(MoveDirection.DOWN).mergedIndices.single())
+    }
+
     @Test fun fullBoardStillChecksAllDirections() {
         val board = BoardState(listOf(0,0,2,3, 3,2,1,0, 0,1,2,3, 3,2,1,0))
         assertTrue(board.isFull())

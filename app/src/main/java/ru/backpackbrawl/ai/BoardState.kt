@@ -72,19 +72,52 @@ object MovePlanner {
         }.maxByOrNull { it.score }
     }
 
+    private fun monotonicPenalty(values: List<Int?>): Long {
+        val packed = values.filterNotNull()
+        if (packed.size < 2) return 0L
+        var increasing = 0L
+        var decreasing = 0L
+        for (i in 0 until packed.lastIndex) {
+            val delta = packed[i + 1] - packed[i]
+            if (delta > 0) increasing += delta.toLong()
+            else decreasing += -delta.toLong()
+        }
+        return minOf(increasing, decreasing)
+    }
+
     private fun evaluate(result: MoveResult): Long {
         val b = result.board
         val max = b.highestLevel().coerceAtLeast(0)
         val mergeReward = result.merges.toLong() * 100_000L
         val spaceReward = b.emptyCount().toLong() * 2_000L
         val levelReward = max.toLong() * 500L
-        // Reward equal-level neighbours to keep future merges available.
+        // Keep equal-level pieces close, but avoid scattered high-difference layouts.
         var adjacency = 0L
+        var smoothnessPenalty = 0L
         for (r in 0..3) for (c in 0..3) {
             val v = b[r, c] ?: continue
-            if (c < 3 && b[r, c + 1] == v) adjacency += 120L
-            if (r < 3 && b[r + 1, c] == v) adjacency += 120L
+            if (c < 3) b[r, c + 1]?.let { next ->
+                if (next == v) adjacency += 120L
+                smoothnessPenalty += kotlin.math.abs(v - next).toLong() * 35L
+            }
+            if (r < 3) b[r + 1, c]?.let { next ->
+                if (next == v) adjacency += 120L
+                smoothnessPenalty += kotlin.math.abs(v - next).toLong() * 35L
+            }
         }
-        return mergeReward + spaceReward + levelReward + adjacency
+
+        // Prefer rows/columns that can be kept monotonic in either direction.
+        var monotonicPenalty = 0L
+        for (line in 0..3) {
+            val row = (0..3).map { b[line, it] }
+            val column = (0..3).map { b[it, line] }
+            monotonicPenalty += monotonicPenalty(row)
+            monotonicPenalty += monotonicPenalty(column)
+        }
+
+        val corners = listOf(0, 3, 12, 15)
+        val cornerBonus = if (corners.any { b.cells[it] == max }) 1_500L else 0L
+        return mergeReward + spaceReward + levelReward + adjacency + cornerBonus -
+            smoothnessPenalty - monotonicPenalty * 45L
     }
 }

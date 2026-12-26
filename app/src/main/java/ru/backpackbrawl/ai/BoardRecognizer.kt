@@ -128,7 +128,7 @@ object BoardRecognizer {
             .putInt("empty_cells", observations.count { it.kind == CellKind.EMPTY })
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })
-            .putInt("recognized_levels", observations.count { it.level != null })
+            .putInt("recognized_levels", observations.count { it.level != null && it.confidence >= 0.25f })
             .apply()
     }
 

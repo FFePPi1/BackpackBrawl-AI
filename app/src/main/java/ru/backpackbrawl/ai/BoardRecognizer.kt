@@ -148,7 +148,7 @@ object BoardRecognizer {
     }
 
     /** Persist multiple examples per class. User labels: 0=empty, 1..5=rat levels 0..4. */
-    fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int): Boolean {
+    fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int, cellIndex: Int = -1): Boolean {
         // Save the exact feature vector shown in the prompt. Do not read latestBoard
         // here: capture frames continue arriving while the user is answering.
         if (features.size != 40 || label !in 0..1000 || features.any { !it.isFinite() }) return false
@@ -163,6 +163,7 @@ object BoardRecognizer {
         val updated = (samples.filterNot { it == sample } + sample).takeLast(12)
         prefs.edit().putString(key, updated.joinToString("|")).apply()
         invalidateTemplateCache(prefs)
+        AiDiagnosticLog.add("ОБУЧЕНИЕ сохранено: cell=${if (cellIndex >= 0) cellIndex + 1 else "?"}; label=$label (0=пусто, 1..17=крыса); samples=${samples.size}->${updated.size}; featureVersion=${prefs.getInt("vision_feature_version", 0)}; cacheRevision=${prefs.getLong(TEMPLATE_REVISION_KEY, 0L)}")
         return true
     }
 
@@ -229,7 +230,7 @@ object BoardRecognizer {
         }.toMap()
     }
 
-    private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>): Pair<Int, Float>? {
+    private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>, cellIndex: Int = -1): Pair<Int, Float>? {
         if (features.size != 40 || templates.isEmpty()) return null
         var bestLabel = -1
         var bestDistance = Float.MAX_VALUE
@@ -251,9 +252,19 @@ object BoardRecognizer {
             }
         }
         // A manually labelled sample is a narrow visual class, not a wildcard.
-        // If it is not a close and unambiguous match, leave the level unknown.
-        if (bestLabel < 0 || bestDistance > USER_TEMPLATE_MAX_DISTANCE) return null
-        if (secondDistance < Float.MAX_VALUE && secondDistance - bestDistance < TEMPLATE_MIN_MARGIN) return null
+        // Keep the conservative threshold, but record why a saved class was rejected.
+        val margin = if (secondDistance < Float.MAX_VALUE) secondDistance - bestDistance else Float.MAX_VALUE
+        val reason = when {
+            bestLabel < 0 -> "no_templates"
+            bestDistance > USER_TEMPLATE_MAX_DISTANCE -> "distance_over_limit"
+            margin < TEMPLATE_MIN_MARGIN -> "ambiguous_margin"
+            else -> "matched"
+        }
+        if (cellIndex >= 0 && latestCaptureCount % 10L == 0L) {
+            val counts = templates.toSortedMap().entries.joinToString(",") { "${it.key}:${it.value.size}" }
+            AiDiagnosticLog.add("ШАБЛОНЫ cell=${cellIndex + 1}: levels={$counts}; best=$bestLabel dist=${"%.4f".format(java.util.Locale.US, bestDistance)} second=${if (secondDistance == Float.MAX_VALUE) "none" else "%.4f".format(java.util.Locale.US, secondDistance)} margin=${if (margin == Float.MAX_VALUE) "none" else "%.4f".format(java.util.Locale.US, margin)} limit=$USER_TEMPLATE_MAX_DISTANCE minMargin=$TEMPLATE_MIN_MARGIN result=$reason")
+        }
+        if (reason != "matched") return null
         return bestLabel to bestDistance
     }
 
@@ -333,7 +344,7 @@ object BoardRecognizer {
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
-            val userMatch = matchUserVisualTemplate(userTemplates, sample.features)
+            val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
             if (userMatch != null) {
                 val label = userMatch.first
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
@@ -653,6 +664,9 @@ object BoardRecognizer {
 
     private fun ensureFeatureVersion(prefs: android.content.SharedPreferences) {
         if (prefs.getInt("vision_feature_version", 0) == FEATURE_VERSION) return
+        val previousVersion = prefs.getInt("vision_feature_version", 0)
+        val preservedUserCounts = userTemplateCountsFromPrefs(prefs)
+        AiDiagnosticLog.add("VISION_VERSION: $previousVersion -> $FEATURE_VERSION; userTemplates preserved=$preservedUserCounts")
         val oldLevels = (prefs.getString("rat_template_levels", "") ?: "")
             .split(",").mapNotNull { it.toIntOrNull() }
         val edit = prefs.edit().remove("rat_template_levels")

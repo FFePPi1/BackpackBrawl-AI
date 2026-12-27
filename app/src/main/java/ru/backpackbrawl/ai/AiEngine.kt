@@ -7,6 +7,7 @@ import android.content.Context
  * predicted: the caller must capture and decode the board again after every swipe.
  */
 class AiEngine(context: Context) {
+    companion object { private const val MAX_TRACKED_SPAWN_LEVELS = 5 }
     private val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
 
     fun chooseMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
@@ -21,7 +22,9 @@ class AiEngine(context: Context) {
                 }
             }.toMap()
         // Keep a small level-zero prior until enough real spawns have been observed.
-        val spawnWeights = (observedSpawnCounts.keys + 0).distinct().map { level ->
+        val likelySpawnLevels = observedSpawnCounts.entries
+            .sortedByDescending { it.value }.take(MAX_TRACKED_SPAWN_LEVELS).map { it.key } + 0
+        val spawnWeights = likelySpawnLevels.distinct().map { level ->
             level to ((observedSpawnCounts[level] ?: 0.0) + if (level == 0) 2.0 else 0.0)
         }
         AiDiagnosticLog.add("МОДЕЛЬ ПОЯВЛЕНИЯ: " + spawnWeights.joinToString { "${it.first}:${"%.2f".format(java.util.Locale.US, it.second)}" })

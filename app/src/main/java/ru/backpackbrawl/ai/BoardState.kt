@@ -53,27 +53,25 @@ data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val
 
 object MovePlanner {
     /**
-     * Expectimax adapted from the strongest practical 2048 search designs:
-     * - player nodes choose the best legal swipe;
-     * - chance nodes evaluate every empty cell (no four-cell sampling);
-     * - a transposition cache avoids repeating the same chance state;
-     * - low-probability branches are cut only below a small threshold;
-     * - the horizon grows when the board is crowded and dangerous.
-     *
-     * The rat game model is deliberately kept separate from 2048 assumptions:
-     * this game currently spawns one base-level rat (level 0), and the controller
-     * throws away the forecast after every swipe and re-reads the real screen.
+     * Bounded Expectimax. Every root direction gets its own equal search budget,
+     * so one expensive branch cannot monopolize the Android worker or starve
+     * the remaining directions. The live controller re-reads the board after
+     * every swipe, so a fast, bounded estimate is safer than an unbounded search.
      */
     fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
         val legal = board.legalMoves().filterNot { it in excludedDirections }
         if (legal.isEmpty()) return null
 
         val depthLimit = if (board.emptyCount() <= 3) CROWD_DEPTH else NORMAL_DEPTH
-        val cache = HashMap<SearchKey, Double>()
         return legal.mapNotNull { direction ->
             val result = board.move(direction)
             if (!result.changed) return@mapNotNull null
-            val future = chanceValue(result.board, 1.0, 1, depthLimit, cache)
+
+            // Per-direction budget guarantees fair comparison and a hard upper
+            // bound on total search work (at most four times these limits).
+            val budget = SearchBudget(MAX_NODES_PER_DIRECTION, SEARCH_TIME_MS)
+            val cache = HashMap<SearchKey, Double>()
+            val future = chanceValue(result.board, 1, depthLimit, cache, budget)
             val score = future + result.merges.toDouble() * MERGE_REWARD
             PlannedMove(direction, result, score.toLong())
         }.maxByOrNull { it.score }
@@ -81,30 +79,49 @@ object MovePlanner {
 
     private data class SearchKey(val cells: List<Int?>, val depth: Int)
 
+    private class SearchBudget(maxNodes: Int, timeMs: Long) {
+        private var remainingNodes = maxNodes
+        private val deadlineNanos = System.nanoTime() + timeMs * 1_000_000L
+
+        fun enter(): Boolean {
+            if (remainingNodes <= 0 || System.nanoTime() >= deadlineNanos) return false
+            remainingNodes--
+            return true
+        }
+
+        fun expired(): Boolean = remainingNodes <= 0 || System.nanoTime() >= deadlineNanos
+    }
+
     private fun chanceValue(
         board: BoardState,
-        probability: Double,
         depth: Int,
         depthLimit: Int,
-        cache: MutableMap<SearchKey, Double>
+        cache: MutableMap<SearchKey, Double>,
+        budget: SearchBudget
     ): Double {
-        if (depth > depthLimit || probability < PROBABILITY_CUTOFF) return evaluate(board)
+        if (depth > depthLimit || !budget.enter()) return evaluate(board)
 
         val key = SearchKey(board.cells, depth)
         cache[key]?.let { return it }
 
         val empty = board.cells.indices.filter { board.cells[it] == null }
-        if (empty.isEmpty()) return bestValue(board, probability, depth, depthLimit, cache)
+        if (empty.isEmpty()) return bestValue(board, depth, depthLimit, cache, budget)
 
-        // Unlike the previous implementation, every available spawn position is
-        // considered. Sampling only four positions could hide a strategically bad
-        // spawn location and make the chosen swipe look better than it really is.
-        val branchProbability = probability / empty.size
         var total = 0.0
+        var processed = 0
         for (index in empty) {
             val spawned = board.cells.toMutableList()
             spawned[index] = BASE_RAT_LEVEL
-            total += bestValue(BoardState(spawned), branchProbability, depth, depthLimit, cache)
+            total += bestValue(BoardState(spawned), depth, depthLimit, cache, budget)
+            processed++
+            if (budget.expired()) break
+        }
+
+        // If the budget expires partway through a chance node, use the current
+        // board evaluation for unvisited spawn locations rather than blocking
+        // until every branch has been expanded.
+        if (processed < empty.size) {
+            total += evaluate(board) * (empty.size - processed)
         }
         val value = total / empty.size
         cache[key] = value
@@ -113,28 +130,28 @@ object MovePlanner {
 
     private fun bestValue(
         board: BoardState,
-        probability: Double,
         depth: Int,
         depthLimit: Int,
-        cache: MutableMap<SearchKey, Double>
+        cache: MutableMap<SearchKey, Double>,
+        budget: SearchBudget
     ): Double {
-        if (depth > depthLimit || probability < PROBABILITY_CUTOFF) return evaluate(board)
+        if (depth > depthLimit || !budget.enter()) return evaluate(board)
 
         var best = Double.NEGATIVE_INFINITY
         for (direction in MoveDirection.values()) {
+            if (budget.expired()) break
             val result = board.move(direction)
             if (!result.changed) continue
             val value = chanceValue(
                 result.board,
-                probability,
                 depth + 1,
                 depthLimit,
-                cache
+                cache,
+                budget
             ) + result.merges.toDouble() * MERGE_REWARD
             if (value > best) best = value
         }
 
-        // A completely blocked board is worse than any playable board.
         return if (best == Double.NEGATIVE_INFINITY) {
             evaluate(board) - DEAD_END_PENALTY
         } else {
@@ -201,7 +218,8 @@ object MovePlanner {
     private const val BASE_RAT_LEVEL = 0
     private const val NORMAL_DEPTH = 2
     private const val CROWD_DEPTH = 3
-    private const val PROBABILITY_CUTOFF = 0.0001
+    private const val MAX_NODES_PER_DIRECTION = 320
+    private const val SEARCH_TIME_MS = 120L
     private const val EMPTY_REWARD = 2_700.0
     private const val MERGE_REWARD = 1_200.0
     private const val ADJACENCY_REWARD = 700.0

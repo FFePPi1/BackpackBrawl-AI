@@ -440,6 +440,10 @@ class AutoPlayController(
             lastMoveDirection = null
             stableFingerprint = emptyList()
             stableFrames = 0
+            if (rejectedBoardFingerprint != sourceFingerprint) {
+                rejectedBoardFingerprint = sourceFingerprint
+                moveRetryCount = 0
+            }
             moveRetryCount++
             if (moveRetryCount >= MAX_MOVE_ATTEMPTS) {
                 stop("Android трижды отклонил отправку свайпа. Поле не менял; проверь, не перекрывает ли игру другое окно.")

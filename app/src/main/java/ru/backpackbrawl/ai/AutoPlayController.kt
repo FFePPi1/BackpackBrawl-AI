@@ -606,6 +606,7 @@ class AutoPlayController(
         waitingForGesture = false
         gestureDeadlineMs = 0L
         if (completed) {
+            gestureCancelCount = 0
             gestureCompletedAtMs = System.currentTimeMillis()
             gestureSettleUntilMs = gestureCompletedAtMs + POST_GESTURE_SETTLE_MS
             postGestureFrameBarrierId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId

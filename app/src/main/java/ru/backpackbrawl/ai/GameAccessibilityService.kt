@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.view.Gravity
 import android.view.MotionEvent
@@ -123,27 +124,27 @@ class GameAccessibilityService : AccessibilityService() {
     fun beginCalibration() {
         if (overlay != null) return
         points.clear()
-        overlay = CalibrationView(this, { x, y ->
-            points.add(x to y)
-            tap(x, y)
-            getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
-                .putString("grid_points", points.joinToString(";") { "${it.first},${it.second}" })
-                .putInt("calibration_count", points.size).apply()
-            if (points.size >= 16) {
-                if (isValidGridCalibration(points)) {
-                    overlay?.showComplete()
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        removeOverlay()
-                        showControlPanel()
-                    }, 1100L)
-                } else {
-                    points.clear()
-                    getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
-                        .remove("grid_points").putInt("calibration_count", 0).apply()
-                    overlay?.showError()
-                }
-            } else overlay?.invalidate()
-        }, { forwardingCalibrationTap })
+        overlay = CalibrationView(this, { corners ->
+            val centers = buildGridCenters(corners)
+            if (centers == null) {
+                overlay?.showError()
+                Handler(Looper.getMainLooper()).postDelayed({
+                    removeOverlay()
+                    beginCalibration()
+                }, 900L)
+            } else {
+                points.clear()
+                points.addAll(centers)
+                getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+                    .putString("grid_points", centers.joinToString(";") { p -> p.first.toString() + "," + p.second.toString() })
+                    .putInt("calibration_count", 16).apply()
+                overlay?.showComplete()
+                Handler(Looper.getMainLooper()).postDelayed({
+                    removeOverlay()
+                    showControlPanel()
+                }, 900L)
+            }
+        })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                    else WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
@@ -153,22 +154,34 @@ class GameAccessibilityService : AccessibilityService() {
         wm?.addView(overlay, params)
     }
 
-    private fun isValidGridCalibration(values: List<Pair<Float, Float>>): Boolean {
-        if (values.size != 16) return false
-        val rows = (0..3).map { row -> values.subList(row * 4, row * 4 + 4) }
-        if (rows.any { row -> (0..2).any { row[it].first >= row[it + 1].first } }) return false
-        val rowY = rows.map { row -> row.map { it.second }.average().toFloat() }
-        if ((0..2).any { rowY[it] >= rowY[it + 1] }) return false
-        val colX = (0..3).map { col -> rows.map { it[col].first }.average().toFloat() }
-        if ((0..2).any { colX[it] >= colX[it + 1] }) return false
-        val stepX = ((colX[1] - colX[0]) + (colX[2] - colX[1]) + (colX[3] - colX[2])) / 3f
-        val stepY = ((rowY[1] - rowY[0]) + (rowY[2] - rowY[1]) + (rowY[3] - rowY[2])) / 3f
-        if (stepX <= 0f || stepY <= 0f) return false
-        for (row in 0..3) for (col in 0..3) {
-            if (kotlin.math.abs(rows[row][col].first - colX[col]) > stepX * 0.45f) return false
-            if (kotlin.math.abs(rows[row][col].second - rowY[row]) > stepY * 0.45f) return false
+    /**
+     * Corners order: top-left, top-right, bottom-right, bottom-left.
+     * Bilinear interpolation creates the 16 tile centers in row-major order.
+     */
+    private fun buildGridCenters(corners: List<Pair<Float, Float>>): List<Pair<Float, Float>>? {
+        if (corners.size != 4) return null
+        fun point(u: Float, v: Float): Pair<Float, Float> {
+            val tl = corners[0]; val tr = corners[1]
+            val br = corners[2]; val bl = corners[3]
+            val topX = tl.first * (1f - u) + tr.first * u
+            val topY = tl.second * (1f - u) + tr.second * u
+            val bottomX = bl.first * (1f - u) + br.first * u
+            val bottomY = bl.second * (1f - u) + br.second * u
+            return (topX * (1f - v) + bottomX * v) to
+                (topY * (1f - v) + bottomY * v)
         }
-        return true
+        val widths = listOf(
+            kotlin.math.hypot((corners[1].first - corners[0].first).toDouble(), (corners[1].second - corners[0].second).toDouble()),
+            kotlin.math.hypot((corners[2].first - corners[3].first).toDouble(), (corners[2].second - corners[3].second).toDouble())
+        )
+        val heights = listOf(
+            kotlin.math.hypot((corners[3].first - corners[0].first).toDouble(), (corners[3].second - corners[0].second).toDouble()),
+            kotlin.math.hypot((corners[2].first - corners[1].first).toDouble(), (corners[2].second - corners[1].second).toDouble())
+        )
+        if (minOf(widths.minOrNull() ?: 0.0, heights.minOrNull() ?: 0.0) < 120.0) return null
+        return (0 until 16).map { index ->
+            point((index % 4 + 0.5f) / 4f, (index / 4 + 0.5f) / 4f)
+        }
     }
 
     private fun removeOverlay() { try { overlay?.let { wm?.removeView(it) } } catch (_: Exception) {}; overlay = null }
@@ -611,48 +624,89 @@ class GameAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private class CalibrationView(context: Context, val onPoint: (Float,Float)->Unit, val isForwardingSyntheticTap: () -> Boolean) : View(context) {
-        private val paint = Paint(3)
-        private var count = 0
+    private class CalibrationView(
+        context: Context,
+        val onCornersSelected: (List<Pair<Float, Float>>) -> Unit
+    ) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val localCorners = mutableListOf<Pair<Float, Float>>()
+        private val rawCorners = mutableListOf<Pair<Float, Float>>()
         private var complete = false
         private var error = false
-        private val markers = mutableListOf<Pair<Float, Float>>()
+
+        private fun gridPoint(u: Float, v: Float): Pair<Float, Float> {
+            val tl = localCorners[0]; val tr = localCorners[1]
+            val br = localCorners[2]; val bl = localCorners[3]
+            val tx = tl.first * (1f - u) + tr.first * u
+            val ty = tl.second * (1f - u) + tr.second * u
+            val bx = bl.first * (1f - u) + br.first * u
+            val by = bl.second * (1f - u) + br.second * u
+            return (tx * (1f - v) + bx * v) to (ty * (1f - v) + by * v)
+        }
+
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             c.drawColor(0x22000000)
-            paint.color = 0xFFFFFFFF.toInt()
-            paint.textSize = 42f
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.textSize = 38f
             val heading = when {
-                complete -> "Калибровка завершена"
-                error -> "Ошибка сетки — повтори калибровку"
-                else -> "Клетка ${count+1} из 16"
+                complete -> "Сетка 4×4 готова"
+                error -> "Не удалось определить квадрат"
+                else -> "Отметь 4 угла игрового поля"
             }
-            c.drawText(heading, 30f, 70f, paint)
-            paint.textSize = 28f
-            c.drawText("Нажимай центры поля: слева направо, сверху вниз",30f,112f,paint)
-            if (!complete && !error) {
-                paint.textSize = 23f
-                c.drawText("Касания передаются в игру", 30f, 148f, paint)
-            }
-            paint.color = 0xFFFFD54F.toInt()
-            paint.strokeWidth = 3f
-            markers.forEachIndexed { index, point ->
-                c.drawCircle(point.first, point.second, 18f, paint)
-                paint.textSize = 24f
-                c.drawText((index + 1).toString(), point.first + 22f, point.second + 8f, paint)
+            c.drawText(heading, 28f, 62f, paint)
+            paint.textSize = 25f
+            c.drawText("1 верхний левый → 2 верхний правый", 28f, 100f, paint)
+            c.drawText("3 нижний правый → 4 нижний левый", 28f, 134f, paint)
+            if (localCorners.isNotEmpty()) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4f
+                paint.color = 0xFFFFD54F.toInt()
+                if (localCorners.size >= 2) {
+                    for (i in 0 until localCorners.size - 1) {
+                        c.drawLine(localCorners[i].first, localCorners[i].second,
+                            localCorners[i + 1].first, localCorners[i + 1].second, paint)
+                    }
+                }
+                if (localCorners.size == 4) {
+                    c.drawLine(localCorners[3].first, localCorners[3].second, localCorners[0].first, localCorners[0].second, paint)
+                    for (step in 0..4) {
+                        val t = step / 4f
+                        val a = gridPoint(t, 0f); val b = gridPoint(t, 1f)
+                        c.drawLine(a.first, a.second, b.first, b.second, paint)
+                        val d = gridPoint(0f, t); val e = gridPoint(1f, t)
+                        c.drawLine(d.first, d.second, e.first, e.second, paint)
+                    }
+                    paint.style = Paint.Style.FILL
+                    paint.color = 0xAA00E676.toInt()
+                    for (row in 0..3) for (col in 0..3) {
+                        val p = gridPoint((col + 0.5f) / 4f, (row + 0.5f) / 4f)
+                        c.drawCircle(p.first, p.second, 5f, paint)
+                    }
+                }
+                paint.style = Paint.Style.FILL
+                paint.color = 0xFFFFD54F.toInt()
+                localCorners.forEachIndexed { index, p ->
+                    c.drawCircle(p.first, p.second, 13f, paint)
+                    paint.color = Color.BLACK
+                    paint.textSize = 24f
+                    c.drawText((index + 1).toString(), p.first + 17f, p.second - 12f, paint)
+                    paint.color = 0xFFFFD54F.toInt()
+                }
             }
         }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            // dispatchGesture re-injects the forwarded tap; ignore it so one physical tap is counted once.
-            if (isForwardingSyntheticTap()) return true
-            if (e.action == MotionEvent.ACTION_UP && !complete && !error && count < 16) {
-                count++
-                markers.add(e.x to e.y)
-                onPoint(e.rawX,e.rawY)
+            if (e.action == MotionEvent.ACTION_UP && !complete && !error && rawCorners.size < 4) {
+                localCorners.add(e.x to e.y)
+                rawCorners.add(e.rawX to e.rawY)
                 invalidate()
+                if (rawCorners.size == 4) onCornersSelected(rawCorners.toList())
             }
             return true
         }
+
         fun showComplete() { complete = true; invalidate() }
         fun showError() { error = true; invalidate() }
     }

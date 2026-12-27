@@ -63,7 +63,7 @@ object MovePlanner {
     fun bestMove(board: BoardState): PlannedMove? {
         val legal = board.legalMoves()
         if (legal.isEmpty()) return null
-        val depth = if (board.emptyCount() <= 5) 4 else 3
+        val depth = if (board.emptyCount() <= 2) 4 else 3
         val cache = HashMap<SearchKey, Double>()
         return legal.mapNotNull { direction ->
             val result = board.move(direction)

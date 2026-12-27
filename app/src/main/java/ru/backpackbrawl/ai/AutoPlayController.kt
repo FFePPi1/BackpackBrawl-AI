@@ -35,6 +35,12 @@ class AutoPlayController(
     private var stableFingerprint: List<Long> = emptyList()
     private var stableFrames = 0
     private var waitingForMove = false
+    private var waitingForGesture = false
+    private var gestureDeadlineMs = 0L
+    private var gestureCompletedAtMs = 0L
+    private var gestureSettleUntilMs = 0L
+    private var postGestureFrameBarrierId = -1L
+    private var gestureCancelCount = 0
     private var beforeFingerprint: List<Long> = emptyList()
     private var beforeBoardState: BoardState? = null
     private var pendingMerges: List<Pair<Int, Int>> = emptyList()
@@ -104,6 +110,12 @@ class AutoPlayController(
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
+        waitingForGesture = false
+        gestureDeadlineMs = 0L
+        gestureCompletedAtMs = 0L
+        gestureSettleUntilMs = 0L
+        postGestureFrameBarrierId = -1L
+        gestureCancelCount = 0
         beforeBoardState = null
         waitingForTraining = false
         movesMade = 0
@@ -126,6 +138,7 @@ class AutoPlayController(
     }
 
     fun stop(message: String = "Автоигра остановлена.") {
+        AiDiagnosticLog.add("СТОП ПРИЧИНА: $message")
         running = false
         planningGeneration++ // Ignore any result still being calculated in the background.
         planningFuture?.cancel(true)
@@ -135,6 +148,11 @@ class AutoPlayController(
         waitingForTraining = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
+        waitingForGesture = false
+        gestureDeadlineMs = 0L
+        gestureCompletedAtMs = 0L
+        gestureSettleUntilMs = 0L
+        postGestureFrameBarrierId = -1L
         beforeBoardState = null
         expectedBoardAfterMove = null
         targetGamePackage = null
@@ -255,7 +273,15 @@ class AutoPlayController(
             rejectedDirections.clear()
             moveRetryCount = 0
         }
-        val frameAge = System.currentTimeMillis() - snapshot.capturedAtMs
+        val nowMs = System.currentTimeMillis()
+        if (waitingForGesture) {
+            if (nowMs > gestureDeadlineMs) {
+                val direction = lastMoveDirection
+                if (direction != null) handleGestureResult(direction, false, "таймаут callback Android")
+            }
+            if (waitingForGesture) return
+        }
+        val frameAge = nowMs - snapshot.capturedAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
             return
@@ -274,6 +300,15 @@ class AutoPlayController(
         if (frameId <= lastProcessedFrameId) {
             if (waitingForMove && System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
             return
+        }
+        if (waitingForMove && gestureCompletedAtMs > 0L) {
+            if (nowMs < gestureSettleUntilMs) {
+                lastProcessedFrameId = frameId
+                stableFingerprint = emptyList()
+                stableFrames = 0
+                return
+            }
+            if (frameId <= postGestureFrameBarrierId) return
         }
         lastProcessedFrameId = frameId
 
@@ -326,6 +361,11 @@ class AutoPlayController(
             val transitionVerified = expected != null &&
                 matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())
             if (transitionVerified) {
+                val spawnedLevels = expected?.cells?.indices?.mapNotNull { index ->
+                    if (expected.cells[index] == null && board[index].kind == CellKind.OCCUPIED)
+                        board[index].level else null
+                }.orEmpty()
+                if (spawnedLevels.size == 1) recordObservedSpawnLevel(spawnedLevels.single())
                 val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
                 // Random spawn levels depend on the current board; never force them to level zero.
                 val learned = learnedMerges
@@ -383,6 +423,11 @@ class AutoPlayController(
                 }
             }
             waitingForMove = false
+            waitingForGesture = false
+            gestureDeadlineMs = 0L
+            gestureCompletedAtMs = 0L
+            gestureSettleUntilMs = 0L
+            postGestureFrameBarrierId = -1L
             expectedBoardAfterMove = null
             beforeBoardState = null
             moveRetryCount = 0
@@ -507,8 +552,19 @@ class AutoPlayController(
         expectedBoardAfterMove = simulated.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
         waitingForMove = true
-        if (!service.swipe(plan.direction.name)) {
+        waitingForGesture = true
+        gestureDeadlineMs = System.currentTimeMillis() + GESTURE_CALLBACK_TIMEOUT_MS
+        gestureCompletedAtMs = 0L
+        gestureSettleUntilMs = 0L
+        postGestureFrameBarrierId = latest?.frameId ?: lastProcessedFrameId
+        if (!service.swipe(plan.direction.name, onResult = { completed ->
+                handleGestureResult(plan.direction, completed, if (completed) "callback завершён" else "Android отменил жест")
+            })) {
             waitingForMove = false
+            waitingForGesture = false
+            gestureDeadlineMs = 0L
+            gestureCompletedAtMs = 0L
+            gestureSettleUntilMs = 0L
             beforeBoardState = null
             expectedBoardAfterMove = null
             pendingMerges = emptyList()
@@ -545,6 +601,61 @@ class AutoPlayController(
      * Timeout is not proof that a direction is illegal. Do not fabricate a new
      * frame by moving lastProcessedFrameId backwards or exhaust all legal moves.
      */
+    private fun handleGestureResult(direction: MoveDirection, completed: Boolean, reason: String) {
+        if (!running || !waitingForMove || lastMoveDirection != direction) return
+        waitingForGesture = false
+        gestureDeadlineMs = 0L
+        if (completed) {
+            gestureCompletedAtMs = System.currentTimeMillis()
+            gestureSettleUntilMs = gestureCompletedAtMs + POST_GESTURE_SETTLE_MS
+            postGestureFrameBarrierId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
+            lastProcessedFrameId = maxOf(lastProcessedFrameId, postGestureFrameBarrierId)
+            moveDeadline = gestureSettleUntilMs + MOVE_TIMEOUT_MS
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            AiDiagnosticLog.add("ЖЕСТ ПОДТВЕРЖДЁН: $direction; $reason; barrierFrame=$postGestureFrameBarrierId")
+            publishStatus("Свайп $direction завершён. Жду окончания анимации и новые кадры поля…")
+        } else {
+            AiDiagnosticLog.add("ЖЕСТ НЕ ВЫПОЛНЕН: $direction; причина=$reason")
+            waitingForMove = false
+            gestureCompletedAtMs = 0L
+            gestureSettleUntilMs = 0L
+            postGestureFrameBarrierId = -1L
+            beforeBoardState = null
+            expectedBoardAfterMove = null
+            pendingMerges = emptyList()
+            lastMoveDirection = null
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            gestureCancelCount++
+            if (gestureCancelCount >= MAX_GESTURE_CANCELS) {
+                stop("Android несколько раз отменил свайп. Автоигра остановлена, чтобы не выполнять ходы вслепую.")
+            } else {
+                lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
+                publishStatus("Android не завершил свайп ($gestureCancelCount/$MAX_GESTURE_CANCELS). Пересчитываю поле и повторю безопасно.")
+            }
+        }
+    }
+
+    private fun recordObservedSpawnLevel(level: Int) {
+        if (level < 0) return
+        val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val counts = (prefs.getString("observed_spawn_level_counts", "") ?: "")
+            .split(",").mapNotNull { token ->
+                val pair = token.split(":")
+                if (pair.size != 2) null else {
+                    val key = pair[0].toIntOrNull()
+                    val value = pair[1].toIntOrNull()
+                    if (key != null && key >= 0 && value != null && value > 0) key to value else null
+                }
+            }.toMap().toMutableMap()
+        counts[level] = (counts[level] ?: 0) + 1
+        prefs.edit().putString("observed_spawn_level_counts",
+            counts.toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
+        AiDiagnosticLog.add("НОВАЯ КРЫСА: подтверждён уровень $level; статистика появления=" +
+            counts.toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" })
+    }
+
     private fun retryOrWaitForMove() {
         val direction = lastMoveDirection
         if (rejectedBoardFingerprint != beforeFingerprint) {
@@ -600,6 +711,9 @@ class AutoPlayController(
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
         private const val MOVE_TIMEOUT_MS = 4200L
+        private const val GESTURE_CALLBACK_TIMEOUT_MS = 1800L
+        private const val POST_GESTURE_SETTLE_MS = 550L
+        private const val MAX_GESTURE_CANCELS = 3
         private const val MAX_MOVE_ATTEMPTS = 3
         private const val PLANNER_WATCHDOG_MS = 8_000L
         private const val FRAME_STALE_MS = 3500L

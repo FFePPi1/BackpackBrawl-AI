@@ -248,6 +248,7 @@ class AutoPlayController(
         if (rejectedBoardFingerprint.isNotEmpty() && rejectedBoardFingerprint != fingerprint) {
             rejectedBoardFingerprint = emptyList()
             rejectedDirections.clear()
+            moveRetryCount = 0
         }
         val frameAge = System.currentTimeMillis() - snapshot.capturedAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
@@ -367,7 +368,9 @@ class AutoPlayController(
         planning = true
         planningStartedAtMs = System.currentTimeMillis()
         val generation = ++planningGeneration
-        val excluded = rejectedDirections.toSet()
+        // A delayed/dropped gesture is not evidence that a direction is illegal.
+        // Never blacklist all legal directions; retry from the next genuine frame.
+        val excluded = emptySet<MoveDirection>()
         publishStatus("Анализирую варианты хода в фоне…")
         planningFuture = plannerExecutor.submit {
             val result = runCatching { AiEngine(appContext).chooseMove(board, excluded) }
@@ -425,19 +428,26 @@ class AutoPlayController(
             simulated.board.cells[index]?.let { index to it }
         }
         beforeFingerprint = sourceFingerprint
-        moveRetryCount = 0
         lastMoveDirection = plan.direction
         pendingMerges = mergeTargets
         expectedBoardAfterMove = simulated.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
         waitingForMove = true
         if (!service.swipe(plan.direction.name)) {
-            if (!service.swipe(plan.direction.name)) {
-                moveRetryCount = 0
-                moveDeadline = System.currentTimeMillis() + 1200L
-                publishStatus("Android не принял свайп. Жду новый кадр и пересчитаю ход; повторять неподтверждённое направление не буду.")
-                return
+            waitingForMove = false
+            expectedBoardAfterMove = null
+            pendingMerges = emptyList()
+            lastMoveDirection = null
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            moveRetryCount++
+            if (moveRetryCount >= MAX_MOVE_ATTEMPTS) {
+                stop("Android трижды отклонил отправку свайпа. Поле не менял; проверь, не перекрывает ли игру другое окно.")
+            } else {
+                lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
+                publishStatus("Android не принял свайп (${moveRetryCount}/$MAX_MOVE_ATTEMPTS). Жду следующий настоящий кадр и повторю расчёт.")
             }
+            return
         }
         movesMade++
         appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
@@ -451,28 +461,31 @@ class AutoPlayController(
         publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний: ${simulated.merges}. ИИ: ${plannerMs} мс • распознавание: ${visionMs} мс. Жду фактическое поле…")
     }
 
-    /** Never repeat a direction that left the same board unchanged. Re-plan from the live frame. */
+    /**
+     * Timeout is not proof that a direction is illegal. Do not fabricate a new
+     * frame by moving lastProcessedFrameId backwards or exhaust all legal moves.
+     */
     private fun retryOrWaitForMove() {
         val direction = lastMoveDirection
-        if (direction != null) {
-            if (rejectedBoardFingerprint != beforeFingerprint) {
-                rejectedBoardFingerprint = beforeFingerprint
-                rejectedDirections.clear()
-            }
-            rejectedDirections.add(direction)
+        if (rejectedBoardFingerprint != beforeFingerprint) {
+            rejectedBoardFingerprint = beforeFingerprint
+            rejectedDirections.clear()
+            moveRetryCount = 0
         }
+        moveRetryCount++
         waitingForMove = false
         expectedBoardAfterMove = null
         pendingMerges = emptyList()
         lastMoveDirection = null
-        moveRetryCount = 0
         stableFingerprint = emptyList()
         stableFrames = 0
-        lastProcessedFrameId = (BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId) - 1L
-        publishStatus(if (direction != null)
-            "Направление " + direction.name + " не изменило поле — исключил его для этой расстановки. Немедленно пересчитываю остальные ходы."
-        else
-            "Поле не подтвердило ход. Перечитываю его и пересчитываю направление без повторного свайпа.")
+        // Consume this frame. Only a genuinely new capture may trigger another plan.
+        lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
+        if (moveRetryCount >= MAX_MOVE_ATTEMPTS) {
+            stop("После $MAX_MOVE_ATTEMPTS принятых свайпов поле не изменилось (последнее направление: ${direction?.name ?: "неизвестно"}). Остановился с диагностикой вместо случайных ходов.")
+        } else {
+            publishStatus("Свайв ${direction?.name ?: ""} принят Android, но поле пока не изменилось (${moveRetryCount}/$MAX_MOVE_ATTEMPTS). Жду новый кадр; остальные направления не исключаю.")
+        }
     }
 
     private fun matchesExpectedTransition(
@@ -503,7 +516,8 @@ class AutoPlayController(
         private const val POLL_MS = 120L
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
-        private const val MOVE_TIMEOUT_MS = 1800L
+        private const val MOVE_TIMEOUT_MS = 4200L
+        private const val MAX_MOVE_ATTEMPTS = 3
         private const val PLANNER_WATCHDOG_MS = 8_000L
         private const val FRAME_STALE_MS = 3500L
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L

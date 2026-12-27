@@ -129,7 +129,7 @@ object BoardRecognizer {
     /** Persist multiple examples per class. User labels: 0=empty, 1..5=rat levels 0..4. */
     fun saveUserVisualTemplate(context: Context, cellIndex: Int, label: Int): Boolean {
         val cell = latestBoard.getOrNull(cellIndex) ?: return false
-        if (cell.features.size != 40 || label !in 0..5) return false
+        if (cell.features.size != 40 || label !in 0..1000) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val key = "user_visual_templates_$label"
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }
@@ -141,13 +141,16 @@ object BoardRecognizer {
 
     fun userTemplateCounts(context: Context): Map<Int, Int> {
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-        return (0..5).associateWith { label ->
-            (prefs.getString("user_visual_templates_$label", "") ?: "").split("|").count { it.isNotBlank() }
-        }.filterValues { it > 0 }
+        return prefs.all.keys.mapNotNull { key ->
+            val label = key.removePrefix("user_visual_templates_").toIntOrNull()
+                ?.takeIf { key.startsWith("user_visual_templates_") && it in 0..1000 } ?: return@mapNotNull null
+            val count = (prefs.getString(key, "") ?: "").split("|").count { it.isNotBlank() }
+            if (count > 0) label to count else null
+        }.toMap()
     }
 
     fun deleteUserTemplate(context: Context, label: Int, sampleIndex: Int): Boolean {
-        if (label !in 0..5 || sampleIndex < 0) return false
+        if (label !in 0..1000 || sampleIndex < 0) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val key = "user_visual_templates_$label"
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
@@ -158,7 +161,7 @@ object BoardRecognizer {
     }
 
     fun deleteUserTemplates(context: Context, label: Int): Boolean {
-        if (label !in 0..5) return false
+        if (label !in 0..1000) return false
         context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .remove("user_visual_templates_$label").apply()
         return true
@@ -166,7 +169,10 @@ object BoardRecognizer {
 
     private fun matchUserVisualTemplate(prefs: android.content.SharedPreferences, features: List<Float>): Pair<Int, Float>? {
         if (features.size != 40) return null
-        val ranked = (0..5).flatMap { label ->
+        val labels = prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith("user_visual_templates_")) null else key.removePrefix("user_visual_templates_").toIntOrNull()
+        }.filter { it in 0..1000 }.distinct()
+        val ranked = labels.flatMap { label ->
             (prefs.getString("user_visual_templates_$label", "") ?: "").split("|")
                 .filter { it.isNotBlank() }.mapNotNull { sample ->
                     val values = sample.split(",").mapNotNull { it.toFloatOrNull() }

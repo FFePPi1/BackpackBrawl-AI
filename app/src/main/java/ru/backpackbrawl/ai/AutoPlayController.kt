@@ -410,7 +410,7 @@ class AutoPlayController(
         private const val POLL_MS = 120L
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
-        private const val MOVE_TIMEOUT_MS = 4200L
+        private const val MOVE_TIMEOUT_MS = 1800L
         private const val FRAME_STALE_MS = 3500L
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
         private const val REQUIRED_STABLE_FRAMES = 2

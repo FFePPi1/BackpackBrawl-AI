@@ -3,6 +3,8 @@ package ru.backpackbrawl.ai
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -14,6 +16,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.text.InputType
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import android.view.accessibility.AccessibilityEvent
@@ -244,7 +248,7 @@ class GameAccessibilityService : AccessibilityService() {
         addControlPanelView(panel, dp(6), dp(42))
     }
 
-    /** Ask the user to label one uncertain live cell; the learned example is kept in app preferences. */
+    /** Ask for one uncertain cell using a compact horizontal rat-level picker. */
     fun showTrainingPrompt() {
         if (trainingPanel != null || wm == null) return
         val cells = BoardRecognizer.latestBoard
@@ -255,47 +259,122 @@ class GameAccessibilityService : AccessibilityService() {
         val target = cells.firstOrNull { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }
             ?: cells.firstOrNull { it.kind == CellKind.OCCUPIED }
         if (target == null) {
-            Toast.makeText(this, "Нет клетки для обучения. Сначала дождись распознавания поля.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Нет клетки для уточнения уровня", Toast.LENGTH_LONG).show()
             return
         }
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(0xF0222932.toInt())
-        }
-        val title = TextView(this).apply {
-            text = "Нужна подсказка: клетка №${target.index + 1}\nРяд ${target.index / 4 + 1}, столбец ${target.index % 4 + 1}"
-            textSize = 15f; setTextColor(0xFFFFFFFF.toInt())
-        }
-        val instructionText = TextView(this).apply {
-            text = "Ряд — горизонталь (сверху вниз нумерация 1–4). Столбец — вертикаль (слева направо 1–4). Спрашиваю только потому, что эту клетку пока не удалось уверенно распознать."
-            textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
-        }
-        // Freeze the exact cell appearance that triggered this question.
         val targetFeatures = target.features.toList()
         fun save(label: Int) {
             val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label)
             removeTrainingPrompt()
-            Toast.makeText(this, if (ok) "Образец сохранён. Проверяю поле дальше." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (ok) "Уровень сохранён. Продолжаю распознавание." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
             if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.startAutoplay() }, 500L)
         }
-        box.addView(title); box.addView(instructionText)
-        box.addView(Button(this).apply { text = "Пустая клетка"; isAllCaps = false; setOnClickListener { save(0) } })
-        val levelInput = EditText(this).apply { hint = "Уровень крысы: 0, 1, 2, 3…"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 16f }
-        box.addView(levelInput)
-        box.addView(Button(this).apply {
-            text = "Сохранить уровень крысы"; isAllCaps = false
-            setOnClickListener { val level = levelInput.text.toString().toIntOrNull(); if (level == null || level !in 0..999) levelInput.error = "Введи уровень от 0 до 999" else save(level + 1) }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setBackgroundColor(0xF0222932.toInt())
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val title = TextView(this).apply {
+            text = "Уточни крысу • клетка ${target.index + 1}  (ряд ${target.index / 4 + 1}, столбец ${target.index % 4 + 1})"
+            textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(Button(this).apply {
+            text = "×"; isAllCaps = false; minWidth = dp(38)
+            setOnClickListener { removeTrainingPrompt() }
         })
-        box.addView(Button(this).apply { text = "Пропустить"; isAllCaps = false; setOnClickListener { removeTrainingPrompt() } })
+        box.addView(header)
+        box.addView(TextView(this).apply {
+            text = "Выбери картинку по уровню. Листай в стороны; поле остаётся видимым."
+            textSize = 11f; setTextColor(0xFFE0E0E0.toInt())
+        })
+
+        val guide = try { assets.open("rat_guide.jpg").use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
+        val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val horizontal = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val xCenters = floatArrayOf(0.226f, 0.375f, 0.518f, 0.667f)
+        val yCenters = floatArrayOf(0.2295f, 0.2783f, 0.3271f, 0.3759f, 0.4248f)
+        for (level in 0..16) {
+            val row = if (level < 16) level / 4 else 4
+            val col = if (level < 16) level % 4 else 0
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(3), dp(4), dp(3))
+                setBackgroundColor(if (level == 0) 0xFF394653.toInt() else 0xFF303943.toInt())
+            }
+            val image = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "Крыса уровня $level"
+            }
+            if (guide != null) {
+                val cx = if (level == 16) 0.226f else xCenters[col]
+                val cy = yCenters[row]
+                val cropW = (guide.width * 0.106f).toInt().coerceAtLeast(1)
+                val cropH = (guide.height * 0.0625f).toInt().coerceAtLeast(1)
+                val left = (guide.width * cx - cropW / 2f).toInt().coerceIn(0, guide.width - cropW)
+                val top = (guide.height * cy - cropH / 2f).toInt().coerceIn(0, guide.height - cropH)
+                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
+            }
+            card.addView(image, LinearLayout.LayoutParams(dp(62), dp(43)))
+            card.addView(TextView(this).apply {
+                text = "Уровень $level"; textSize = 10f; setTextColor(0xFFFFFFFF.toInt())
+                gravity = Gravity.CENTER
+            })
+            card.setOnClickListener { save(level + 1) }
+            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(72), dp(70)).apply {
+                marginEnd = dp(4)
+            })
+        }
+        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76)))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        actions.addView(Button(this).apply {
+            text = "Пустая клетка"; isAllCaps = false
+            setOnClickListener { save(0) }
+        })
+        val customButton = Button(this).apply { text = "Другой уровень 0–999"; isAllCaps = false }
+        actions.addView(customButton)
+        box.addView(actions)
+        val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
+        val levelInput = EditText(this).apply {
+            hint = "0–999"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 14f
+        }
+        customRow.addView(levelInput, LinearLayout.LayoutParams(0, dp(48), 1f))
+        customRow.addView(Button(this).apply {
+            text = "Сохранить"; isAllCaps = false
+            setOnClickListener {
+                val level = levelInput.text.toString().toIntOrNull()
+                if (level == null || level !in 0..999) levelInput.error = "Введи число 0–999"
+                else save(level + 1)
+            }
+        })
+        box.addView(customRow)
+        customButton.setOnClickListener {
+            customRow.visibility = if (customRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        box.addView(Button(this).apply {
+            text = "Пропустить"; isAllCaps = false
+            setOnClickListener { removeTrainingPrompt() }
+        })
+
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(90); dimAmount = 0.18f }
+        val lp = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(42)
+        }
         try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
-            Toast.makeText(this, "Не удалось показать окно обучения", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Не удалось показать панель выбора крысы", Toast.LENGTH_LONG).show()
         }
     }
 

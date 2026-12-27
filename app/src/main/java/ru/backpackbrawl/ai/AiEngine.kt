@@ -10,8 +10,13 @@ class AiEngine(context: Context) {
     private val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
 
     fun chooseMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
+        val startedAt = System.nanoTime()
         val plan = MovePlanner.bestMove(board, excludedDirections)
+        val durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
         prefs.edit()
+            .putLong("last_planner_duration_ms", durationMs)
+            .putLong("last_planner_completed_at_ms", System.currentTimeMillis())
+            .putInt("planner_runs", prefs.getInt("planner_runs", 0) + 1)
             .putInt("last_legal_move_count", board.legalMoves().count { it !in excludedDirections })
             .putInt("last_board_empty_count", board.emptyCount())
             .putInt("last_board_max_level", board.highestLevel())

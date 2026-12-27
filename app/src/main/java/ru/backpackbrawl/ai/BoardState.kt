@@ -245,7 +245,7 @@ object MovePlanner {
                 }
                 val value = cells[index]
                 if (value == EMPTY) {
-                    if (previous != EMPTY) gapSeen = true
+                    gapSeen = true
                 } else {
                     if (gapSeen || previous == value) return true
                     previous = value

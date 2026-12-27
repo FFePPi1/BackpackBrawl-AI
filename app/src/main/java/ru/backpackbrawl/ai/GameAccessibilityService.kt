@@ -293,30 +293,35 @@ class GameAccessibilityService : AccessibilityService() {
         })
         box.addView(header)
         box.addView(TextView(this).apply {
-            text = "Выбери картинку по уровню. Листай в стороны; поле остаётся видимым."
+            text = "Выбери точную стадию 0–16. Листай по горизонтали; игровое поле остаётся открытым.\\nРяд — горизонталь сверху вниз; столбец — вертикаль слева направо."
             textSize = 11f; setTextColor(0xFFE0E0E0.toInt())
         })
 
-        // This is the original full game screenshot bundled in assets. Crop the
-        // actual evolution strip, not guessed atlas grid cells (which produced blanks).
-        val guide = try { assets.open("rat_guide.jpg").use { BitmapFactory.decodeStream(it) } }
+        // Exact full progression screenshot supplied by the user and stored in app assets.
+        // Each of the 17 sprites is cropped from its own position in the guide panel: 4+4+4+4+1.
+        val guide = try { assets.open("rat_guide_full.jpg").use { BitmapFactory.decodeStream(it) } }
             catch (_: Exception) { null }
         val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
+            isFillViewport = false
             addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая") + List(8) { "силуэт" }
-        // The currently bundled game screenshot visibly contains stages 0..9.
-        // Higher locked stages are shown as silhouettes until the full guide-panel
-        // screenshot with their individual silhouettes is supplied.
-        val xCenters = floatArrayOf(0.19f, 0.37f, 0.56f, 0.75f, 0.92f)
-        val yCenters = floatArrayOf(0.785f, 0.84f)
-        val spriteWidth = ((guide?.width ?: 0) * 0.12f).toInt().coerceAtLeast(1)
-        val spriteHeight = ((guide?.height ?: 0) * 0.045f).toInt().coerceAtLeast(1)
+        val ratNames = listOf(
+            "коричневая", "чёрная", "серая", "фиолетовая",
+            "зелёная", "панцирная", "оранжевая", "красная",
+            "золотая", "силуэт 9", "силуэт 10", "силуэт 11",
+            "силуэт 12", "силуэт 13", "силуэт 14", "силуэт 15", "силуэт 16"
+        )
+        // Coordinates are normalized against the 820×1792 source screenshot.
+        val spriteCenters = arrayOf(
+            0.237f to 0.238f, 0.373f to 0.238f, 0.516f to 0.238f, 0.663f to 0.238f,
+            0.237f to 0.288f, 0.373f to 0.288f, 0.516f to 0.288f, 0.663f to 0.288f,
+            0.237f to 0.339f, 0.373f to 0.339f, 0.516f to 0.339f, 0.663f to 0.339f,
+            0.237f to 0.390f, 0.373f to 0.390f, 0.516f to 0.390f, 0.663f to 0.390f,
+            0.237f to 0.440f
+        )
         for (level in 0..16) {
-            val row = level / 5
-            val col = level % 5
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -328,26 +333,25 @@ class GameAccessibilityService : AccessibilityService() {
                 contentDescription = "Крыса уровня $level"
             }
             if (guide != null) {
-                val sourceLevel = if (level <= 9) level else 9
-                val sourceRow = sourceLevel / 5
-                val sourceCol = sourceLevel % 5
-                val cx = (guide.width * xCenters[sourceCol]).toInt()
-                val cy = (guide.height * yCenters[sourceRow]).toInt()
-                val left = (cx - spriteWidth / 2).coerceIn(0, guide.width - spriteWidth)
-                val top = (cy - spriteHeight / 2).coerceIn(0, guide.height - spriteHeight)
-                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, spriteWidth, spriteHeight))
+                val (fx, fy) = spriteCenters[level]
+                val cx = (guide.width * fx).toInt()
+                val cy = (guide.height * fy).toInt()
+                val cropW = (guide.width * 0.112f).toInt().coerceAtLeast(1)
+                val cropH = (guide.height * 0.048f).toInt().coerceAtLeast(1)
+                val left = (cx - cropW / 2).coerceIn(0, guide.width - cropW)
+                val top = (cy - cropH / 2).coerceIn(0, guide.height - cropH)
+                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
             }
-            card.addView(image, LinearLayout.LayoutParams(dp(56), dp(38)))
+            card.addView(image, LinearLayout.LayoutParams(dp(58), dp(40)))
             card.addView(TextView(this).apply {
-                text = if (level < 10) "$level • ${ratNames[level]}" else "$level • закрытый силуэт"; textSize = 9f; setTextColor(0xFFFFFFFF.toInt())
-                gravity = Gravity.CENTER
+                text = "$level • ${ratNames[level]}"
+                textSize = 9f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
             })
             card.setOnClickListener { save(level + 1) }
-            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(64), dp(62)).apply {
-                marginEnd = dp(3)
-            })
+            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(68), dp(64)).apply { marginEnd = dp(3) })
         }
-        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
+        guide?.recycle()
+        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(Button(this).apply {
             text = "Пустая клетка"; isAllCaps = false

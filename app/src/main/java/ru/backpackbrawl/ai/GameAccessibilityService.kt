@@ -274,12 +274,13 @@ class GameAccessibilityService : AccessibilityService() {
         fun dp(v: Int) = (v * d).toInt()
         val targetFeatures = target.features.toList()
         AiDiagnosticLog.add("ОБУЧЕНИЕ запрос: cell=${target.index + 1}; kind=${target.kind}; level=${target.level}; confidence=${target.confidence}; frame=${BoardRecognizer.latestFrameId}")
-        fun save(label: Int) {
-            // This prompt is opened only for an OCCUPIED cell. Label 0 means
-            // EMPTY, so accepting it here would poison later rat recognition.
-            if (target.kind == CellKind.OCCUPIED && label == 0) {
-                AiDiagnosticLog.add("ОБУЧЕНИЕ отклонено: cell=${target.index + 1}; попытка пометить занятую клетку как пустую")
-                Toast.makeText(this, "Это крыса — выбери уровень 0–999, не пустую клетку", Toast.LENGTH_LONG).show()
+        fun save(label: Int, explicitlyConfirmedEmpty: Boolean = false) {
+            // Empty labels require a separate confirmation so a mis-tap cannot
+            // poison rat templates. This is available because the detector can
+            // incorrectly call a genuinely empty slot OCCUPIED.
+            if (target.kind == CellKind.OCCUPIED && label == 0 && !explicitlyConfirmedEmpty) {
+                AiDiagnosticLog.add("ОБУЧЕНИЕ отклонено: cell=${target.index + 1}; пустая метка без отдельного подтверждения")
+                Toast.makeText(this, "Для пустой клетки нажми отдельную кнопку и подтверди выбор", Toast.LENGTH_LONG).show()
                 return
             }
             val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label, target.index)
@@ -287,8 +288,9 @@ class GameAccessibilityService : AccessibilityService() {
                 Toast.makeText(this, "Образец не сохранён: в клетке недостаточно данных. Панель оставлена открытой.", Toast.LENGTH_LONG).show()
                 return
             }
+            AiDiagnosticLog.add("ОБУЧЕНИЕ подтверждено: cell=${target.index + 1}; kind=${target.kind}; label=$label; explicitEmpty=$explicitlyConfirmedEmpty")
             removeTrainingPrompt()
-            Toast.makeText(this, "Уровень сохранён. Применяю образец ко всем похожим крысам и продолжаю автоигру.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (label == 0) "Пустая клетка сохранена. Продолжаю автоигру." else "Уровень сохранён. Применяю образец ко всем похожим крысам и продолжаю автоигру.", Toast.LENGTH_LONG).show()
             Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.resumeAfterTraining() }, 250L)
         }
 
@@ -395,6 +397,19 @@ class GameAccessibilityService : AccessibilityService() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         actions.addView(customButton)
+        actions.addView(Button(this).apply {
+            text = "Это пустая клетка"; isAllCaps = false
+            minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@GameAccessibilityService)
+                    .setTitle("Подтвердить пустую клетку?")
+                    .setMessage("Сохранить внешний вид клетки ${target.index + 1} как ПУСТО? Образец будет применяться к похожим пустым клеткам. Если здесь крыса — нажми «Отмена».")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Да, пусто") { _, _ -> save(0, explicitlyConfirmedEmpty = true) }
+                    .show()
+            }
+        })
         box.addView(actions)
         val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
         val levelInput = EditText(this).apply {

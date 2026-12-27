@@ -240,7 +240,7 @@ class AutoPlayController(
         if (waitingForMove) {
             if (fingerprint == beforeFingerprint) {
                 if (System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
-                else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
+                else publishStatus("Ход отправлен. Жду завершения анимации и свежий снимок поля…")
                 return
             }
             // A rat whose level is temporarily unknown is still a known occupied cell.

@@ -129,7 +129,7 @@ object BoardRecognizer {
     /** Save one user-confirmed visual class. 0=empty, 1=base rat level, 2=next level. */
     fun saveUserVisualTemplate(context: Context, cellIndex: Int, label: Int): Boolean {
         val cell = latestBoard.getOrNull(cellIndex) ?: return false
-        if (cell.features.size != 40 || label !in 0..2) return false
+        if (cell.features.size != 40 || label !in 0..5) return false
         context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .putString("user_visual_template_$label", cell.features.joinToString(","))
             .apply()
@@ -138,7 +138,7 @@ object BoardRecognizer {
 
     private fun matchUserVisualTemplate(prefs: android.content.SharedPreferences, features: List<Float>): Pair<Int, Float>? {
         if (features.size != 40) return null
-        return (0..2).mapNotNull { label ->
+        return (0..5).mapNotNull { label ->
             val values = (prefs.getString("user_visual_template_$label", "") ?: "")
                 .split(",").mapNotNull { it.toFloatOrNull() }
             if (values.size != 40) null else label to featureDistance(features, values)
@@ -211,7 +211,7 @@ object BoardRecognizer {
             if (userMatch != null) {
                 val label = userMatch.first
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
-                val level = if (label == 1) 0 else if (label == 2) 1 else null
+                val level = if (label in 1..5) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
                     (1f - userMatch.second / 0.20f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {

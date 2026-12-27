@@ -362,9 +362,21 @@ object BoardRecognizer {
         val pixels = plane.buffer.slice()
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
-        val xs = pts.map { it.first }; val ys = pts.map { it.second }
-        val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
-        val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
+        // Saved coordinates are user taps, not guaranteed cell centers.
+        // Fit a regular 4x4 lattice so per-cell click offsets do not shift sampling.
+        val grid = fitGridGeometry(pts)
+        val xs = grid.centers.map { it.first }
+        val ys = grid.centers.map { it.second }
+        val cellW = grid.cellW
+        val cellH = grid.cellH
+        if (latestCaptureCount % 10L == 0L) {
+            val residuals = pts.indices.map { index ->
+                val dx = pts[index].first - grid.centers[index].first
+                val dy = pts[index].second - grid.centers[index].second
+                kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+            AiDiagnosticLog.add("СЕТКА: fitted cell=" + "%.1f".format(java.util.Locale.US, cellW) + "x" + "%.1f".format(java.util.Locale.US, cellH) + "px; tapResidual avg=" + "%.1f".format(java.util.Locale.US, residuals.average()) + " max=" + "%.1f".format(java.util.Locale.US, residuals.maxOrNull() ?: 0f) + "px")
+        }
         val templates = loadTemplates(prefs).toMutableMap()
         // Decode persisted user samples once per frame, not once for every board cell.
         val userTemplates = cachedUserVisualTemplates(prefs)
@@ -455,6 +467,44 @@ object BoardRecognizer {
             pixels[y * outWidth + x] = Color.argb(alpha, red, green, blue)
         }
         return Bitmap.createBitmap(pixels, outWidth, outHeight, Bitmap.Config.ARGB_8888)
+    }
+
+    private data class GridGeometry(
+        val centers: List<Pair<Float, Float>>,
+        val cellW: Float,
+        val cellH: Float
+    )
+
+    /**
+     * Least-squares fit of x/y coordinates to a regular row-major 4x4 grid.
+     * Each saved point may be anywhere inside its tile; fitting all 16 points
+     * estimates the grid centers and rejects individual tap offsets.
+     */
+    private fun fitGridGeometry(points: List<Pair<Float, Float>>): GridGeometry {
+        val meanX = points.map { it.first }.average().toFloat()
+        val meanY = points.map { it.second }.average().toFloat()
+        var colX = 0f; var rowX = 0f
+        var colY = 0f; var rowY = 0f
+        for (index in 0 until 16) {
+            val column = (index % 4) - 1.5f
+            val row = (index / 4) - 1.5f
+            colX += column * (points[index].first - meanX)
+            rowX += row * (points[index].first - meanX)
+            colY += column * (points[index].second - meanY)
+            rowY += row * (points[index].second - meanY)
+        }
+        // Sum of squared centered row/column coordinates is 20 for a 4x4 grid.
+        colX /= 20f; rowX /= 20f
+        colY /= 20f; rowY /= 20f
+        val centers = (0 until 16).map { index ->
+            val column = (index % 4) - 1.5f
+            val row = (index / 4) - 1.5f
+            (meanX + column * colX + row * rowX) to
+                (meanY + column * colY + row * rowY)
+        }
+        val cellW = kotlin.math.sqrt(colX * colX + colY * colY).coerceAtLeast(1f)
+        val cellH = kotlin.math.sqrt(rowX * rowX + rowY * rowY).coerceAtLeast(1f)
+        return GridGeometry(centers, cellW, cellH)
     }
 
     private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>, val foregroundCount: Int = 0, val largestForegroundComponent: Int = 0)

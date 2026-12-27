@@ -273,8 +273,10 @@ class GameAccessibilityService : AccessibilityService() {
             text = "Ряд — горизонталь (сверху вниз нумерация 1–4). Столбец — вертикаль (слева направо 1–4). Спрашиваю только потому, что эту клетку пока не удалось уверенно распознать."
             textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
         }
+        // Freeze the exact cell appearance that triggered this question.
+        val targetFeatures = target.features.toList()
         fun save(label: Int) {
-            val ok = BoardRecognizer.saveUserVisualTemplate(this, target.index, label)
+            val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label)
             removeTrainingPrompt()
             Toast.makeText(this, if (ok) "Образец сохранён. Проверяю поле дальше." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
             if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.startAutoplay() }, 500L)

@@ -147,7 +147,12 @@ object BoardRecognizer {
         return 1
     }
 
-    /** Persist multiple examples per class. User labels: 0=empty, 1..5=rat levels 0..4. */
+    /**
+     * Manual visual labels are 0=EMPTY and 1..1000=rat levels 0..999.
+     * A confirmed rat sample is stored in BOTH the user-template matcher and
+     * the normal rat-level matcher. This lets it remain recognizable after a
+     * swipe even when the stricter user-template distance is exceeded.
+     */
     fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int, cellIndex: Int = -1): Boolean {
         // Save the exact feature vector shown in the prompt. Do not read latestBoard
         // here: capture frames continue arriving while the user is answering.
@@ -157,13 +162,33 @@ object BoardRecognizer {
         val histogramMass = features.take(24).sum()
         if (histogramMass !in 2.5f..3.5f) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-        val key = "user_visual_templates_$label"
-        val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }
         val sample = features.joinToString(",")
-        val updated = (samples.filterNot { it == sample } + sample).takeLast(12)
-        prefs.edit().putString(key, updated.joinToString("|")).apply()
+        val userKey = "user_visual_templates_$label"
+        val userSamples = (prefs.getString(userKey, "") ?: "").split("|").filter { it.isNotBlank() }
+        val updatedUserSamples = (userSamples.filterNot { it == sample } + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
+
+        val editor = prefs.edit().putString(userKey, updatedUserSamples.joinToString("|"))
+        var ratSampleCount = 0
+        if (label >= 1) {
+            // UI level 0 (the brown rat) is stored as user label 1 and rat_template_0.
+            // Label 0 is reserved exclusively for an explicitly confirmed EMPTY cell.
+            val ratLevel = label - 1
+            val ratKey = "rat_template_$ratLevel"
+            val ratSamples = (prefs.getString(ratKey, "") ?: "").split("|").filter { it.isNotBlank() }
+            val updatedRatSamples = (ratSamples.filterNot { it == sample } + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
+            val levels = (prefs.getString("rat_template_levels", "") ?: "")
+                .split(",").filter { it.isNotBlank() }.toMutableSet()
+            levels.add(ratLevel.toString())
+            editor.putString(ratKey, updatedRatSamples.joinToString("|"))
+                .putString("rat_template_levels", levels.sorted().joinToString(","))
+            ratSampleCount = updatedRatSamples.size
+        }
+        editor.apply()
         invalidateTemplateCache(prefs)
-        AiDiagnosticLog.add("ОБУЧЕНИЕ сохранено: cell=${if (cellIndex >= 0) cellIndex + 1 else "?"}; label=$label (0=пусто, 1..17=крыса); samples=${samples.size}->${updated.size}; featureVersion=${prefs.getInt("vision_feature_version", 0)}; cacheRevision=${prefs.getLong(TEMPLATE_REVISION_KEY, 0L)}")
+        AiDiagnosticLog.add(
+            "ОБУЧЕНИЕ сохранено: cell=${if (cellIndex >= 0) cellIndex + 1 else "?"}; " +
+                if (label == 0) "метка=ПУСТО" else "метка крысы: UI level=${label - 1}; internal rat level=${label - 1}; userSamples=${userSamples.size}->${updatedUserSamples.size}; ratSamples=$ratSampleCount"
+        )
         return true
     }
 

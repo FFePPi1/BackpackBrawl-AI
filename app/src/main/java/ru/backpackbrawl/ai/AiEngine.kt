@@ -9,10 +9,10 @@ import android.content.Context
 class AiEngine(context: Context) {
     private val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
 
-    fun chooseMove(board: BoardState): PlannedMove? {
-        val plan = MovePlanner.bestMove(board)
+    fun chooseMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
+        val plan = MovePlanner.bestMove(board, excludedDirections)
         prefs.edit()
-            .putInt("last_legal_move_count", board.legalMoves().size)
+            .putInt("last_legal_move_count", board.legalMoves().count { it !in excludedDirections })
             .putInt("last_board_empty_count", board.emptyCount())
             .putInt("last_board_max_level", board.highestLevel())
             .putString("last_direction", plan?.direction?.name ?: "NO_MOVES")

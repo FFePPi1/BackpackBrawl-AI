@@ -629,22 +629,41 @@ object BoardRecognizer {
 
     private fun featureDistance(a: List<Float>, b: List<Float>): Float {
         if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
+
+        // The first 24 values are three independent, normalized RGB histograms.
+        // Average the chi-square distance per channel; the old raw sum made
+        // otherwise similar samples from different tiles exceed the tiny cutoff.
         var colorDistance = 0f
         for (i in 0 until 24) {
-            val x = a[i]; val y = b[i]
+            val x = a[i]
+            val y = b[i]
             colorDistance += (x - y) * (x - y) / (x + y + 0.0001f)
         }
-        var shapeDistance = 0f
-        var shapeWeight = 0f
-        for (i in 24 until 40) {
-            // Empty bins are common when a sprite is small; compare occupied
-            // normalized regions without over-penalizing a one-bin shift.
-            val delta = a[i] - b[i]
-            shapeDistance += delta * delta
-            shapeWeight += maxOf(a[i], b[i])
+        colorDistance /= 3f
+
+        // The final 16 values describe a 4x4 luminance grid. A rat can shift
+        // inside its tile after a swipe/animation, so compare small translations
+        // and keep the best alignment instead of treating its screen position as
+        // part of its identity. Out-of-grid values remain zero and are penalized.
+        var bestShapeDistance = Float.MAX_VALUE
+        for (shiftY in -1..1) for (shiftX in -1..1) {
+            var shapeDistance = 0f
+            var shapeWeight = 0f
+            for (y in 0..3) for (x in 0..3) {
+                val source = a[24 + y * 4 + x]
+                val otherX = x + shiftX
+                val otherY = y + shiftY
+                val target = if (otherX in 0..3 && otherY in 0..3) {
+                    b[24 + otherY * 4 + otherX]
+                } else 0f
+                val delta = source - target
+                shapeDistance += delta * delta
+                shapeWeight += maxOf(source, target)
+            }
+            val normalized = shapeDistance / maxOf(0.35f, shapeWeight / 4f)
+            if (normalized < bestShapeDistance) bestShapeDistance = normalized
         }
-        val normalizedShapeDistance = shapeDistance / maxOf(0.35f, shapeWeight / 4f)
-        return colorDistance + normalizedShapeDistance * 0.22f
+        return colorDistance + bestShapeDistance * 0.22f
     }
 
     /**

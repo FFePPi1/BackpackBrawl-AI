@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * Conservative closed-loop controller. It only acts on a stable, fully decoded board,
@@ -26,6 +27,8 @@ class AutoPlayController(
         Thread(task, "backpack-ai-planner").apply { isDaemon = true }
     }
     @Volatile private var planning = false
+    @Volatile private var planningStartedAtMs = 0L
+    @Volatile private var planningFuture: Future<*>? = null
     private var planningGeneration = 0L
     @Volatile private var running = false
     @Volatile private var waitingForTraining = false
@@ -92,7 +95,10 @@ class AutoPlayController(
         targetGamePackage = selectedGamePackage
         running = true
         planningGeneration++
+        planningFuture?.cancel(true)
+        planningFuture = null
         planning = false
+        planningStartedAtMs = 0L
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
@@ -119,7 +125,10 @@ class AutoPlayController(
     fun stop(message: String = "Автоигра остановлена.") {
         running = false
         planningGeneration++ // Ignore any result still being calculated in the background.
+        planningFuture?.cancel(true)
+        planningFuture = null
         planning = false
+        planningStartedAtMs = 0L
         waitingForTraining = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
@@ -192,7 +201,22 @@ class AutoPlayController(
     }
 
     private fun tick() {
-        if (waitingForTraining || planning) return
+        if (waitingForTraining) return
+        if (planning) {
+            val elapsed = System.currentTimeMillis() - planningStartedAtMs
+            if (planningStartedAtMs > 0L && elapsed > PLANNER_WATCHDOG_MS) {
+                planningFuture?.cancel(true)
+                planningFuture = null
+                planning = false
+                planningStartedAtMs = 0L
+                planningGeneration++
+                stableFingerprint = emptyList()
+                stableFrames = 0
+                publishStatus("Поиск неожиданно затянулся (" + elapsed + " мс). Сбросил задачу и повторно анализирую то же поле.")
+            } else {
+                return
+            }
+        }
         if (GameAccessibilityService.instance == null) {
             stop("Автоигра остановлена: служба специальных возможностей отключена.")
             return
@@ -341,14 +365,17 @@ class AutoPlayController(
     private fun startBackgroundPlanning(board: BoardState, sourceFingerprint: List<Long>) {
         if (planning) return
         planning = true
+        planningStartedAtMs = System.currentTimeMillis()
         val generation = ++planningGeneration
         val excluded = rejectedDirections.toSet()
         publishStatus("Анализирую варианты хода в фоне…")
-        plannerExecutor.execute {
+        planningFuture = plannerExecutor.submit {
             val result = runCatching { AiEngine(appContext).chooseMove(board, excluded) }
             handler.post {
                 if (!running || generation != planningGeneration) return@post
                 planning = false
+                planningStartedAtMs = 0L
+                planningFuture = null
                 val latest = BoardRecognizer.latestSnapshot
                 if (latest == null || latest.fingerprint != sourceFingerprint) {
                     stableFingerprint = emptyList()
@@ -418,7 +445,10 @@ class AutoPlayController(
             .putString("autoplay_last_direction", plan.direction.name)
             .putString("autoplay_predicted_board", simulated.board.cells.joinToString(",") { it?.toString() ?: "." })
             .apply()
-        publishStatus("Ход #$movesMade: ${plan.direction.name}. Проверка модели пройдена; слияний: ${simulated.merges}. Жду фактическое поле…")
+        val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val plannerMs = prefs.getLong("last_planner_duration_ms", 0L)
+        val visionMs = prefs.getLong("last_frame_analysis_ms", 0L)
+        publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний: ${simulated.merges}. ИИ: ${plannerMs} мс • распознавание: ${visionMs} мс. Жду фактическое поле…")
     }
 
     /** Never repeat a direction that left the same board unchanged. Re-plan from the live frame. */
@@ -474,6 +504,7 @@ class AutoPlayController(
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
         private const val MOVE_TIMEOUT_MS = 1800L
+        private const val PLANNER_WATCHDOG_MS = 8_000L
         private const val FRAME_STALE_MS = 3500L
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
         private const val REQUIRED_STABLE_FRAMES = 2

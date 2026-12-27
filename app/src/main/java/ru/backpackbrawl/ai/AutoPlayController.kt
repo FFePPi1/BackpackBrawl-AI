@@ -244,9 +244,12 @@ class AutoPlayController(
                 return
             }
             if (board.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
-                waitingForTraining = true
-                publishStatus("После свайпа есть нераспознанная крыса. Жду уточнение и продолжу этот же ход.")
-                GameAccessibilityService.instance?.showTrainingPrompt()
+                val shown = GameAccessibilityService.instance?.showTrainingPrompt() == true
+                waitingForTraining = shown
+                publishStatus(if (shown)
+                    "После свайпа появилась новая крыса без уровня. Выбери её уровень в панели сверху."
+                else
+                    "Новая крыса пока не распознана, но панель уточнения не открылась. Автоигра продолжает проверять кадры и повторит запрос автоматически.")
                 return
             }
             val expected = expectedBoardAfterMove
@@ -298,9 +301,12 @@ class AutoPlayController(
             val guideCount = prefs.getInt("guide_templates_seen", 0)
             val guideLevels = prefs.getString("guide_levels_seen", "").orEmpty().ifBlank { "нет" }
             val unmatched = prefs.getString("unmatched_rat_cells", "").orEmpty().ifBlank { "нет" }
-            waitingForTraining = true
-            publishStatus("Нужно уточнение клетки. Автоигра ждёт твой ответ и продолжит тот же сеанс.")
-            GameAccessibilityService.instance?.showTrainingPrompt()
+            val shown = GameAccessibilityService.instance?.showTrainingPrompt() == true
+            waitingForTraining = shown
+            publishStatus(if (shown)
+                "Нужно уточнить уровень новой крысы. Выбери её в панели сверху — автоигра продолжит сама."
+            else
+                "Распознаватель пока не определил одну из клеток. Не удалось открыть уточнение; продолжаю анализ и повторю запрос автоматически.")
             return
         }
 

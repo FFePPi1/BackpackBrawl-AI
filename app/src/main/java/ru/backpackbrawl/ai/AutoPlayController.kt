@@ -234,19 +234,28 @@ class AutoPlayController(
                 return
             }
             val expected = expectedBoardAfterMove
-            if (expected == null || !matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())) {
-                stop("Автоигра остановлена: фактическое поле не совпало с ожидаемым результатом хода. Обучение пропущено, чтобы не записать неверный уровень.")
-                return
+            val transitionVerified = expected != null &&
+                matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())
+            if (transitionVerified) {
+                val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
+                val learnedSpawn = BoardRecognizer.learnSpawnedBaseRat(appContext, expected!!, board)
+                val learned = learnedMerges + learnedSpawn
+                val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+                stats.edit()
+                    .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
+                    .putInt("autoplay_verified_merges", stats.getInt("autoplay_verified_merges", 0) + pendingMerges.size)
+                    .putInt("autoplay_learned_samples", stats.getInt("autoplay_learned_samples", 0) + learned)
+                    .apply()
+                publishStatus("Ход подтверждён. Автоматически изучено примеров: $learned. Проверяю фактическое поле…")
+            } else {
+                // Random spawns and imperfect predictions must not kill autoplay.
+                // The freshly captured, fully decoded board is the source of truth.
+                val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+                stats.edit()
+                    .putInt("autoplay_resynced_moves", stats.getInt("autoplay_resynced_moves", 0) + 1)
+                    .apply()
+                publishStatus("Поле изменилось. Модель не совпала с прогнозом — перестраиваю план по фактическому полю, без остановки.")
             }
-            val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
-            val learnedSpawn = BoardRecognizer.learnSpawnedBaseRat(appContext, expected, board)
-            val learned = learnedMerges + learnedSpawn
-            val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-            stats.edit()
-                .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
-                .putInt("autoplay_verified_merges", stats.getInt("autoplay_verified_merges", 0) + pendingMerges.size)
-                .putInt("autoplay_learned_samples", stats.getInt("autoplay_learned_samples", 0) + learned)
-                .apply()
             waitingForMove = false
             expectedBoardAfterMove = null
             publishStatus("Поле изменилось и прошло проверку. Автоматически изучено примеров: $learned (слияния и новая базовая крыса). Проверяю следующий ход…")

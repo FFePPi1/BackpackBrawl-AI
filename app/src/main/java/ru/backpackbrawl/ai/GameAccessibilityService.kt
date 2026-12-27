@@ -210,6 +210,8 @@ class GameAccessibilityService : AccessibilityService() {
         val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }
         stop.contentDescription = "Остановить автоигру"
         val learn = button("Память") { showTrainingMemory() }
+        val uploadLog = button("Лог↑") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+        uploadLog.contentDescription = "Отправить диагностический журнал в GitHub"
         learn.contentDescription = "Просмотр и удаление памяти обучения"
         val info = button("4×4") {
             val cells = BoardRecognizer.latestBoard
@@ -229,7 +231,7 @@ class GameAccessibilityService : AccessibilityService() {
             addControlPanelView(mini, dp(6), dp(42))
         }
         hide.contentDescription = "Свернуть панель"
-        panel.addView(handle); panel.addView(start); panel.addView(stop); panel.addView(info); panel.addView(learn); panel.addView(hide)
+        panel.addView(handle); panel.addView(start); panel.addView(stop); panel.addView(info); panel.addView(learn); panel.addView(uploadLog); panel.addView(hide)
         handle.setOnTouchListener(object : View.OnTouchListener {
             var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
             override fun onTouch(v: View, e: MotionEvent): Boolean {

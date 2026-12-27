@@ -257,8 +257,10 @@ class GameAccessibilityService : AccessibilityService() {
             Toast.makeText(this, "Сначала дождись кадра игрового поля", Toast.LENGTH_LONG).show()
             return
         }
-        val target = cells.firstOrNull { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }
-            ?: cells.firstOrNull { it.kind == CellKind.OCCUPIED }
+        val target = cells
+            .filter { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && (it.level == null || it.confidence < 0.25f)) }
+            .minByOrNull { it.confidence }
+            ?: cells.filter { it.kind == CellKind.OCCUPIED }.minByOrNull { it.confidence }
         if (target == null) {
             Toast.makeText(this, "Нет клетки для уточнения уровня", Toast.LENGTH_LONG).show()
             return

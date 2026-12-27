@@ -63,7 +63,9 @@ object MovePlanner {
     fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
         val legal = board.legalMoves().filterNot { it in excludedDirections }
         if (legal.isEmpty()) return null
-        val depth = if (board.emptyCount() <= 2) 4 else 3
+        // Match the proven 2048 solver's mobile-friendly search horizon:
+        // two player plies normally, one extra when the board is nearly full.
+        val depth = if (board.emptyCount() <= 2) 3 else 2
         val cache = HashMap<SearchKey, Double>()
         return legal.mapNotNull { direction ->
             val result = board.move(direction)
@@ -120,26 +122,34 @@ object MovePlanner {
         return selected.toList()
     }
 
+    /**
+     * Expectimax evaluation adapted from established 2048 solvers:
+     * preserve empty space, monotonic rows/columns, nearby merge pairs and a
+     * stable corner for the strongest rat. Unknown negative sentinels remain
+     * occupied blockers and never contribute to merge potential.
+     */
     private fun evaluate(board: BoardState): Double {
         val known = board.cells.filterNotNull().filter { it >= 0 }
-        val max = board.highestLevel().coerceAtLeast(0)
-        val spaceReward = board.emptyCount().toDouble() * EMPTY_REWARD
-        val levelReward = max.toDouble() * MAX_LEVEL_REWARD
+        val maxLevel = known.maxOrNull() ?: 0
+        var score = board.emptyCount().toDouble() * EMPTY_REWARD
+        score += maxLevel.toDouble() * MAX_LEVEL_REWARD
 
-        var adjacency = 0.0
+        var mergePotential = 0.0
         var smoothnessPenalty = 0.0
-        for (r in 0..3) for (c in 0..3) {
-            val value = board[r, c] ?: continue
-            if (value < 0) continue // unresolved occupied cells are blockers, not merge candidates
-            if (c < 3) board[r, c + 1]?.let { next ->
-                if (next >= 0) {
-                    if (next == value) adjacency += ADJACENCY_REWARD
+        for (row in 0..3) for (col in 0..3) {
+            val value = board[row, col] ?: continue
+            if (value < 0) continue
+            if (col < 3) {
+                val next = board[row, col + 1]
+                if (next != null && next >= 0) {
+                    if (next == value) mergePotential += ADJACENCY_REWARD
                     smoothnessPenalty += kotlin.math.abs(value - next).toDouble() * SMOOTHNESS_WEIGHT
                 }
             }
-            if (r < 3) board[r + 1, c]?.let { next ->
-                if (next >= 0) {
-                    if (next == value) adjacency += ADJACENCY_REWARD
+            if (row < 3) {
+                val next = board[row + 1, col]
+                if (next != null && next >= 0) {
+                    if (next == value) mergePotential += ADJACENCY_REWARD
                     smoothnessPenalty += kotlin.math.abs(value - next).toDouble() * SMOOTHNESS_WEIGHT
                 }
             }
@@ -147,29 +157,24 @@ object MovePlanner {
 
         var monotonicPenalty = 0.0
         for (line in 0..3) {
-            val row = (0..3).map { board[line, it] }
-            val column = (0..3).map { board[it, line] }
-            monotonicPenalty += lineMonotonicPenalty(row)
-            monotonicPenalty += lineMonotonicPenalty(column)
+            monotonicPenalty += lineMonotonicPenalty((0..3).map { board[line, it] })
+            monotonicPenalty += lineMonotonicPenalty((0..3).map { board[it, line] })
         }
 
-        // Keep the strongest rat near a corner and reward an orderly, merge-friendly field.
-        val corners = listOf(0, 3, 12, 15)
-        val cornerBonus = if (corners.any { board.cells[it] == max && max >= 0 }) CORNER_REWARD else 0.0
-        val knownDensityPenalty = (16 - board.emptyCount() - known.size).coerceAtLeast(0) * 0.0
-        return spaceReward + levelReward + adjacency + cornerBonus -
-            smoothnessPenalty - monotonicPenalty * MONOTONIC_WEIGHT -
-            knownDensityPenalty
+        val corners = intArrayOf(0, 3, 12, 15)
+        val cornerBonus = if (corners.any { board.cells[it] == maxLevel }) CORNER_REWARD else 0.0
+        return score + mergePotential + cornerBonus -
+            smoothnessPenalty - monotonicPenalty * MONOTONIC_WEIGHT
     }
 
     private fun lineMonotonicPenalty(values: List<Int?>): Double {
-        val packed = values.filter { it != null && it >= 0 }.map { it!! }
+        val packed = values.filterNotNull().filter { it >= 0 }
         if (packed.size < 2) return 0.0
         var increasing = 0.0
         var decreasing = 0.0
         for (i in 0 until packed.lastIndex) {
             val delta = (packed[i + 1] - packed[i]).toDouble()
-            if (delta > 0) increasing += delta else decreasing -= delta
+            if (delta > 0.0) increasing += delta else decreasing -= delta
         }
         return minOf(increasing, decreasing)
     }
@@ -177,12 +182,12 @@ object MovePlanner {
     private const val BASE_RAT_LEVEL = 0
     private const val MAX_CHANCE_CELLS = 4
     private const val MERGE_REWARD = 1_200.0
-    private const val EMPTY_REWARD = 2_500.0
+    private const val EMPTY_REWARD = 2_700.0
     private const val MAX_LEVEL_REWARD = 180.0
-    private const val ADJACENCY_REWARD = 180.0
-    private const val SMOOTHNESS_WEIGHT = 28.0
-    private const val MONOTONIC_WEIGHT = 42.0
-    private const val CORNER_REWARD = 900.0
+    private const val ADJACENCY_REWARD = 420.0
+    private const val SMOOTHNESS_WEIGHT = 18.0
+    private const val MONOTONIC_WEIGHT = 24.0
+    private const val CORNER_REWARD = 1_100.0
     private const val DEAD_END_PENALTY = 20_000.0
 }
 

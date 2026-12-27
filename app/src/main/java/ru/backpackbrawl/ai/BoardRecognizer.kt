@@ -209,7 +209,7 @@ object BoardRecognizer {
         // Compare cumulative color distributions (earth-mover style), not exact
         // histogram bins. Small animation/lighting changes should not make a known rat
         // become unknown again after it moves to another cell.
-        if (best.second > 0.22f || (second != null && second.second - best.second < 0.035f)) return null
+        if (best.second > 0.34f || (second != null && second.second - best.second < 0.020f)) return null
         return best.first to best.second
     }
 
@@ -239,11 +239,15 @@ object BoardRecognizer {
             latestCaptureError = "Кадр получен вне игры; сохранено последнее игровое поле"
             return
         }
-        try {
-            latestFrameBitmap = makeDiagnosticPreview(image)
-            latestPreviewAtMs = latestCaptureAtMs
-        } catch (error: Exception) {
-            latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
+        // Full-screen preview is diagnostic only. Building it on every display frame
+        // starves the recognizer/controller on mid-range phones; refresh it at most twice per second.
+        if (latestCaptureAtMs - latestPreviewAtMs >= 600L || latestFrameBitmap == null) {
+            try {
+                latestFrameBitmap = makeDiagnosticPreview(image)
+                latestPreviewAtMs = latestCaptureAtMs
+            } catch (error: Exception) {
+                latestCaptureError = "Ошибка подготовки снимка: ${error.message ?: error.javaClass.simpleName}"
+            }
         }
         val raw = prefs.getString("grid_points", null) ?: return
         val pts = raw.split(";").mapNotNull { s ->
@@ -281,7 +285,7 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.22f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.34f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
                 val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind

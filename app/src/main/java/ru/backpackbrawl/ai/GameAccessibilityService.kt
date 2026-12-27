@@ -304,7 +304,7 @@ class GameAccessibilityService : AccessibilityService() {
         // The bundled gameplay screenshot has the real evolution strip at the bottom:
         // five sprites in each of two rows (levels 0..9). Higher levels are silhouettes.
         val xCenters = floatArrayOf(0.16f, 0.30f, 0.45f, 0.59f, 0.74f)
-        val yCenters = floatArrayOf(0.738f, 0.790f)
+        val yCenters = floatArrayOf(0.810f, 0.862f)
         for (level in 0..16) {
             val row = if (level < 10) level / 5 else 1
             val col = if (level < 10) level % 5 else 4
@@ -321,7 +321,7 @@ class GameAccessibilityService : AccessibilityService() {
             if (guide != null) {
                 val cx = xCenters[col]
                 val cy = yCenters[row]
-                val cropW = (guide.width * 0.12f).toInt().coerceAtLeast(1)
+                val cropW = (guide.width * 0.105f).toInt().coerceAtLeast(1)
                 val cropH = (guide.height * 0.045f).toInt().coerceAtLeast(1)
                 val left = (guide.width * cx - cropW / 2f).toInt().coerceIn(0, guide.width - cropW)
                 val top = (guide.height * cy - cropH / 2f).toInt().coerceIn(0, guide.height - cropH)

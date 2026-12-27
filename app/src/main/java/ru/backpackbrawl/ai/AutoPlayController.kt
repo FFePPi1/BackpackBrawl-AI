@@ -388,9 +388,10 @@ class AutoPlayController(
         planning = true
         planningStartedAtMs = System.currentTimeMillis()
         val generation = ++planningGeneration
-        // A delayed/dropped gesture is not evidence that a direction is illegal.
-        // Never blacklist all legal directions; retry from the next genuine frame.
-        val excluded = emptySet<MoveDirection>()
+        // Exclude directions that Android accepted but that produced no visible
+        // change on this exact board. Re-enable them only after the board changes.
+        val excluded = if (rejectedBoardFingerprint == sourceFingerprint) rejectedDirections.toSet()
+            else emptySet()
         val options = MoveDirection.values().joinToString(" ; ") { direction ->
             val transition = board.move(direction)
             "${direction.name}: ${if (transition.changed) "допустим" else "без изменения"}, слияний=${transition.merges}, пустых=${transition.board.emptyCount()}"
@@ -503,8 +504,9 @@ class AutoPlayController(
             rejectedDirections.clear()
             moveRetryCount = 0
         }
-        moveRetryCount++
-        AiDiagnosticLog.add("ТАЙМАУТ: не увидел подтверждённое изменение после свайпа ${direction?.name ?: "?"}; попытка $moveRetryCount/$MAX_MOVE_ATTEMPTS; frame=${BoardRecognizer.latestSnapshot?.frameId}; frameAge=${BoardRecognizer.latestSnapshot?.capturedAtMs?.let { System.currentTimeMillis() - it }}мс")
+        if (direction != null) rejectedDirections.add(direction)
+        moveRetryCount = rejectedDirections.size
+        AiDiagnosticLog.add("ТАЙМАУТ: не увидел подтверждённое изменение после свайпа ${direction?.name ?: "?"}; направление исключено для текущего поля ($moveRetryCount/4); frame=${BoardRecognizer.latestSnapshot?.frameId}; frameAge=${BoardRecognizer.latestSnapshot?.capturedAtMs?.let { System.currentTimeMillis() - it }}мс")
         waitingForMove = false
         expectedBoardAfterMove = null
         pendingMerges = emptyList()
@@ -513,10 +515,10 @@ class AutoPlayController(
         stableFrames = 0
         // Consume this frame. Only a genuinely new capture may trigger another plan.
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
-        if (moveRetryCount >= MAX_MOVE_ATTEMPTS) {
-            stop("После $MAX_MOVE_ATTEMPTS принятых свайпов поле не изменилось (последнее направление: ${direction?.name ?: "неизвестно"}). Остановился с диагностикой вместо случайных ходов.")
+        if (rejectedDirections.containsAll(MoveDirection.values().toSet())) {
+            stop("Проверил все четыре направления на этом поле — ни одно не подтвердило изменение. Остановился без повторения одного и того же свайпа.")
         } else {
-            publishStatus("Свайв ${direction?.name ?: ""} принят Android, но поле пока не изменилось (${moveRetryCount}/$MAX_MOVE_ATTEMPTS). Жду новый кадр; остальные направления не исключаю.")
+            publishStatus("Свайв ${direction?.name ?: ""} принят Android, но поле не изменилось. Исключил это направление для текущего поля; проверяю остальные.")
         }
     }
 

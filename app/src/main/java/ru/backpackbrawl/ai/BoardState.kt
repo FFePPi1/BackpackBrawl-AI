@@ -53,144 +53,165 @@ data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val
 
 object MovePlanner {
     /**
-     * Three-turn expectimax. Player nodes maximize the score; chance nodes model a
-     * newly spawned base rat (level 0) in an available cell. The real controller still
-     * discards this forecast after every swipe and uses a fresh screenshot as truth.
+     * Expectimax adapted from the strongest practical 2048 search designs:
+     * - player nodes choose the best legal swipe;
+     * - chance nodes evaluate every empty cell (no four-cell sampling);
+     * - a transposition cache avoids repeating the same chance state;
+     * - low-probability branches are cut only below a small threshold;
+     * - the horizon grows when the board is crowded and dangerous.
      *
-     * Chance locations are sampled evenly when a board has many empty cells to keep
-     * the search responsive on a phone. A transposition table avoids repeated states.
+     * The rat game model is deliberately kept separate from 2048 assumptions:
+     * this game currently spawns one base-level rat (level 0), and the controller
+     * throws away the forecast after every swipe and re-reads the real screen.
      */
     fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
         val legal = board.legalMoves().filterNot { it in excludedDirections }
         if (legal.isEmpty()) return null
-        // Match the proven 2048 solver's mobile-friendly search horizon:
-        // two player plies normally, one extra when the board is nearly full.
-        val depth = if (board.emptyCount() <= 2) 3 else 2
+
+        val depthLimit = if (board.emptyCount() <= 3) CROWD_DEPTH else NORMAL_DEPTH
         val cache = HashMap<SearchKey, Double>()
         return legal.mapNotNull { direction ->
             val result = board.move(direction)
             if (!result.changed) return@mapNotNull null
-            val future = chanceValue(result.board, depth - 1, cache)
-            val immediateMerge = result.merges.toDouble() * MERGE_REWARD
-            val score = future + immediateMerge
+            val future = chanceValue(result.board, 1.0, 1, depthLimit, cache)
+            val score = future + result.merges.toDouble() * MERGE_REWARD
             PlannedMove(direction, result, score.toLong())
         }.maxByOrNull { it.score }
     }
 
     private data class SearchKey(val cells: List<Int?>, val depth: Int)
 
-    private fun bestValue(board: BoardState, depth: Int, cache: MutableMap<SearchKey, Double>): Double {
-        if (depth <= 0) return evaluate(board)
+    private fun chanceValue(
+        board: BoardState,
+        probability: Double,
+        depth: Int,
+        depthLimit: Int,
+        cache: MutableMap<SearchKey, Double>
+    ): Double {
+        if (depth > depthLimit || probability < PROBABILITY_CUTOFF) return evaluate(board)
+
         val key = SearchKey(board.cells, depth)
         cache[key]?.let { return it }
+
+        val empty = board.cells.indices.filter { board.cells[it] == null }
+        if (empty.isEmpty()) return bestValue(board, probability, depth, depthLimit, cache)
+
+        // Unlike the previous implementation, every available spawn position is
+        // considered. Sampling only four positions could hide a strategically bad
+        // spawn location and make the chosen swipe look better than it really is.
+        val branchProbability = probability / empty.size
+        var total = 0.0
+        for (index in empty) {
+            val spawned = board.cells.toMutableList()
+            spawned[index] = BASE_RAT_LEVEL
+            total += bestValue(BoardState(spawned), branchProbability, depth, depthLimit, cache)
+        }
+        val value = total / empty.size
+        cache[key] = value
+        return value
+    }
+
+    private fun bestValue(
+        board: BoardState,
+        probability: Double,
+        depth: Int,
+        depthLimit: Int,
+        cache: MutableMap<SearchKey, Double>
+    ): Double {
+        if (depth > depthLimit || probability < PROBABILITY_CUTOFF) return evaluate(board)
+
         var best = Double.NEGATIVE_INFINITY
         for (direction in MoveDirection.values()) {
             val result = board.move(direction)
             if (!result.changed) continue
-            val value = chanceValue(result.board, depth - 1, cache) + result.merges * MERGE_REWARD
+            val value = chanceValue(
+                result.board,
+                probability,
+                depth + 1,
+                depthLimit,
+                cache
+            ) + result.merges.toDouble() * MERGE_REWARD
             if (value > best) best = value
         }
-        if (best == Double.NEGATIVE_INFINITY) best = evaluate(board) - DEAD_END_PENALTY
-        cache[key] = best
-        return best
-    }
 
-    private fun chanceValue(board: BoardState, depth: Int, cache: MutableMap<SearchKey, Double>): Double {
-        if (depth <= 0) return evaluate(board)
-        val empty = board.cells.indices.filter { board.cells[it] == null }
-        if (empty.isEmpty()) return bestValue(board, depth, cache)
-
-        val candidates = sampleSpawnCells(empty)
-        var total = 0.0
-        for (index in candidates) {
-            val spawned = board.cells.toMutableList()
-            spawned[index] = BASE_RAT_LEVEL
-            total += bestValue(BoardState(spawned), depth, cache)
+        // A completely blocked board is worse than any playable board.
+        return if (best == Double.NEGATIVE_INFINITY) {
+            evaluate(board) - DEAD_END_PENALTY
+        } else {
+            best
         }
-        return total / candidates.size
-    }
-
-    /** Evenly spaced deterministic sampling keeps the chance estimate spatially balanced. */
-    private fun sampleSpawnCells(empty: List<Int>): List<Int> {
-        if (empty.size <= MAX_CHANCE_CELLS) return empty
-        val selected = LinkedHashSet<Int>()
-        for (slot in 0 until MAX_CHANCE_CELLS) {
-            val position = (slot.toDouble() * (empty.size - 1) /
-                (MAX_CHANCE_CELLS - 1)).toInt()
-            selected.add(empty[position])
-        }
-        return selected.toList()
     }
 
     /**
-     * Expectimax evaluation adapted from established 2048 solvers:
-     * preserve empty space, monotonic rows/columns, nearby merge pairs and a
-     * stable corner for the strongest rat. Unknown negative sentinels remain
-     * occupied blockers and never contribute to merge potential.
+     * Row/column heuristic inspired by nneonneo's solver:
+     * free cells and merge runs are rewarded, while disorder and excessive
+     * unmerged tile mass are penalized. Levels are normalized to 0..15 so the
+     * evaluator remains numerically stable even when rat levels exceed 15 or 999.
      */
     private fun evaluate(board: BoardState): Double {
         val known = board.cells.filterNotNull().filter { it >= 0 }
         val maxLevel = known.maxOrNull() ?: 0
+        val scale = maxOf(15, maxLevel).toDouble()
+        fun rank(level: Int): Double = 15.0 * level.toDouble() / scale
+
         var score = board.emptyCount().toDouble() * EMPTY_REWARD
-        score += maxLevel.toDouble() * MAX_LEVEL_REWARD
+        if (known.isNotEmpty() && CORNER_INDICES.any { board.cells[it] == maxLevel }) {
+            score += CORNER_REWARD
+        }
 
-        var mergePotential = 0.0
-        var smoothnessPenalty = 0.0
-        for (row in 0..3) for (col in 0..3) {
-            val value = board[row, col] ?: continue
-            if (value < 0) continue
-            if (col < 3) {
-                val next = board[row, col + 1]
-                if (next != null && next >= 0) {
-                    if (next == value) mergePotential += ADJACENCY_REWARD
-                    smoothnessPenalty += kotlin.math.abs(value - next).toDouble() * SMOOTHNESS_WEIGHT
-                }
+        var mergeRuns = 0.0
+        var monotonicityPenalty = 0.0
+        var tileMassPenalty = 0.0
+
+        fun evaluateLine(values: List<Int?>) {
+            val packed = values.filterNotNull().filter { it >= 0 }.map(::rank)
+            if (packed.isEmpty()) return
+
+            for (i in 0 until packed.lastIndex) {
+                if (packed[i] == packed[i + 1]) mergeRuns += 1.0
             }
-            if (row < 3) {
-                val next = board[row + 1, col]
-                if (next != null && next >= 0) {
-                    if (next == value) mergePotential += ADJACENCY_REWARD
-                    smoothnessPenalty += kotlin.math.abs(value - next).toDouble() * SMOOTHNESS_WEIGHT
-                }
+
+            var increasing = 0.0
+            var decreasing = 0.0
+            for (i in 0 until packed.lastIndex) {
+                val a = packed[i].let { it * it * it * it }
+                val b = packed[i + 1].let { it * it * it * it }
+                if (packed[i] > packed[i + 1]) increasing += a - b
+                else decreasing += b - a
+            }
+            monotonicityPenalty += minOf(increasing, decreasing)
+
+            for (value in packed) {
+                tileMassPenalty += kotlin.math.pow(value, SUM_POWER)
             }
         }
 
-        var monotonicPenalty = 0.0
         for (line in 0..3) {
-            monotonicPenalty += lineMonotonicPenalty((0..3).map { board[line, it] })
-            monotonicPenalty += lineMonotonicPenalty((0..3).map { board[it, line] })
+            evaluateLine((0..3).map { board[line, it] })
+            evaluateLine((0..3).map { board[it, line] })
         }
 
-        val corners = intArrayOf(0, 3, 12, 15)
-        val cornerBonus = if (corners.any { board.cells[it] == maxLevel }) CORNER_REWARD else 0.0
-        return score + mergePotential + cornerBonus -
-            smoothnessPenalty - monotonicPenalty * MONOTONIC_WEIGHT
-    }
-
-    private fun lineMonotonicPenalty(values: List<Int?>): Double {
-        val packed = values.filterNotNull().filter { it >= 0 }
-        if (packed.size < 2) return 0.0
-        var increasing = 0.0
-        var decreasing = 0.0
-        for (i in 0 until packed.lastIndex) {
-            val delta = (packed[i + 1] - packed[i]).toDouble()
-            if (delta > 0.0) increasing += delta else decreasing -= delta
-        }
-        return minOf(increasing, decreasing)
+        return score +
+            mergeRuns * MERGE_REWARD +
+            mergeRuns * ADJACENCY_REWARD -
+            monotonicityPenalty * MONOTONICITY_WEIGHT -
+            tileMassPenalty * SUM_WEIGHT
     }
 
     private const val BASE_RAT_LEVEL = 0
-    private const val MAX_CHANCE_CELLS = 4
-    private const val MERGE_REWARD = 1_200.0
+    private const val NORMAL_DEPTH = 2
+    private const val CROWD_DEPTH = 3
+    private const val PROBABILITY_CUTOFF = 0.0001
     private const val EMPTY_REWARD = 2_700.0
-    private const val MAX_LEVEL_REWARD = 180.0
-    private const val ADJACENCY_REWARD = 420.0
-    private const val SMOOTHNESS_WEIGHT = 18.0
-    private const val MONOTONIC_WEIGHT = 24.0
+    private const val MERGE_REWARD = 1_200.0
+    private const val ADJACENCY_REWARD = 700.0
+    private const val MONOTONICITY_WEIGHT = 47.0
+    private const val SUM_POWER = 3.5
+    private const val SUM_WEIGHT = 11.0
     private const val CORNER_REWARD = 1_100.0
-    private const val DEAD_END_PENALTY = 20_000.0
+    private const val DEAD_END_PENALTY = 200_000.0
+    private val CORNER_INDICES = intArrayOf(0, 3, 12, 15)
 }
-
 /**
  * Validates the deterministic board after a swipe. At most one additional
  * occupied cell is allowed for the game's post-move spawn. Unknown levels are

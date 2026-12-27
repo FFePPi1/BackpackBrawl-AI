@@ -214,6 +214,36 @@ class BoardStateTest {
         assertFalse(MoveTransitionVerifier.matches(expected, observations(listOf(7, 11)), emptySet()))
     }
 
+    @Test fun spawnOnlyTransitionIsNotMistakenForDirectionalMovement() {
+        val before = BoardState(listOf(
+            0,3,1,0,
+            3,4,2,null,
+            5,4,6,1,
+            3,3,0,2
+        ))
+        val afterSpawn = (0 until 16).map { index ->
+            val level = if (index == 7) 8 else before.cells[index]
+            if (level == null) CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            else CellObservation(index, CellKind.OCCUPIED, index.toLong(), 0.9f, level)
+        }
+        assertTrue(MoveTransitionVerifier.isSpawnOnlyTransition(before, afterSpawn))
+    }
+
+    @Test fun spawnOnlyDetectorRejectsAnActualSlideOrMerge() {
+        val before = BoardState(listOf(
+            0,3,1,0,
+            3,4,2,null,
+            5,4,6,1,
+            3,3,0,2
+        ))
+        val moved = before.move(MoveDirection.DOWN).board
+        val after = moved.cells.mapIndexed { index, level ->
+            if (level == null) CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            else CellObservation(index, CellKind.OCCUPIED, index.toLong(), 0.9f, level)
+        }
+        assertFalse(MoveTransitionVerifier.isSpawnOnlyTransition(before, after))
+    }
+
     @Test fun transitionVerifierOnlyAllowsUnknownLevelAtPredictedMergeCell() {
         val expected = BoardState(listOf(4,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
         val observed = (0 until 16).map { index ->

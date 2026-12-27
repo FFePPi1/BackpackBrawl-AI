@@ -27,6 +27,11 @@ data class BoardSnapshot(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private const val FEATURE_VERSION = 4
+    private const val TEMPLATE_REVISION_KEY = "rat_templates_revision"
+    private val templateCacheLock = Any()
+    @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
+    @Volatile private var cachedRatTemplates: Map<Int, List<List<Float>>> = emptyMap()
+    @Volatile private var cachedUserTemplates: Map<Int, List<List<Float>>> = emptyMap()
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     // Limit expensive pixel analysis to a useful cadence instead of processing every display frame.
@@ -74,6 +79,7 @@ object BoardRecognizer {
         val levels = (prefs.getString("rat_template_levels", "") ?: "")
             .split(",").filter { it.isNotBlank() }.toMutableSet()
         var learned = 0
+        var templatesChanged = false
         for ((index, level) in mergedCells.distinct()) {
             val cell = current.getOrNull(index) ?: continue
             if (cell.kind != CellKind.OCCUPIED || cell.features.size != 40) continue
@@ -86,10 +92,16 @@ object BoardRecognizer {
                 val updatedSamples = (savedSamples + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
                 prefs.edit().putString(key, updatedSamples.joinToString("|")).apply()
                 learned++
+                templatesChanged = true
             }
             levels.add(level.toString())
         }
-        prefs.edit().putString("rat_template_levels", levels.sorted().joinToString(",")).apply()
+        val levelString = levels.sorted().joinToString(",")
+        if (prefs.getString("rat_template_levels", "") != levelString) {
+            prefs.edit().putString("rat_template_levels", levelString).apply()
+            templatesChanged = true
+        }
+        if (templatesChanged) invalidateTemplateCache(prefs)
         return learned
     }
 
@@ -126,6 +138,7 @@ object BoardRecognizer {
             .putString(key, updated.joinToString("|"))
             .putString("rat_template_levels", levels.sorted().joinToString(","))
             .apply()
+        invalidateTemplateCache(prefs)
         return 1
     }
 
@@ -144,6 +157,7 @@ object BoardRecognizer {
         val sample = features.joinToString(",")
         val updated = (samples.filterNot { it == sample } + sample).takeLast(12)
         prefs.edit().putString(key, updated.joinToString("|")).apply()
+        invalidateTemplateCache(prefs)
         return true
     }
 
@@ -164,6 +178,7 @@ object BoardRecognizer {
         }
         keys.forEach { editor.remove(it) }
         editor.apply()
+        invalidateTemplateCache(prefs)
         return keys.count { it.startsWith("user_visual_templates_") || it.startsWith("rat_template_") && it != "rat_template_levels" }
     }
 
@@ -190,12 +205,13 @@ object BoardRecognizer {
 
     fun deleteUserTemplates(context: Context, label: Int): Boolean {
         if (label !in 0..1000) return false
-        context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
-            .remove("user_visual_templates_$label").apply()
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        prefs.edit().remove("user_visual_templates_$label").apply()
+        invalidateTemplateCache(prefs)
         return true
     }
 
-    private fun loadUserVisualTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
+    private fun loadUserVisualTemplatesUncached(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
         return prefs.all.keys.mapNotNull { key ->
             if (!key.startsWith("user_visual_templates_")) return@mapNotNull null
             val label = key.removePrefix("user_visual_templates_").toIntOrNull()?.takeIf { it in 0..1000 }
@@ -209,20 +225,26 @@ object BoardRecognizer {
 
     private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>): Pair<Int, Float>? {
         if (features.size != 40 || templates.isEmpty()) return null
-        val ranked = templates.flatMap { (label, samples) ->
-            samples.map { sample -> label to visualColorDistance(features, sample) }
-        }.sortedBy { it.second }
-        val best = ranked.firstOrNull() ?: return null
-        val second = ranked.drop(1).firstOrNull { it.first != best.first }
-        // Compare cumulative color distributions (earth-mover style), not exact
-        // histogram bins. Small animation/lighting changes should not make a known rat
-        // become unknown again after it moves to another cell.
-        // A directly confirmed sample must remain usable after the rat moves to another
-        // cell or its sprite is animated. Accept a close absolute match even when two
-        // visually similar stages have a small margin; exact saved samples score near 0.
-        if (best.second > 0.50f) return null
-        if (best.second > 0.14f && second != null && second.second - best.second < 0.008f) return null
-        return best.first to best.second
+        var bestLabel = -1
+        var bestDistance = Float.MAX_VALUE
+        var secondDistance = Float.MAX_VALUE
+        for ((label, samples) in templates) {
+            var labelDistance = Float.MAX_VALUE
+            for (sample in samples) {
+                val distance = visualColorDistance(features, sample)
+                if (distance < labelDistance) labelDistance = distance
+            }
+            if (labelDistance < bestDistance) {
+                secondDistance = bestDistance
+                bestDistance = labelDistance
+                bestLabel = label
+            } else if (labelDistance < secondDistance) {
+                secondDistance = labelDistance
+            }
+        }
+        if (bestLabel < 0 || bestDistance > 0.50f) return null
+        if (bestDistance > 0.14f && secondDistance - bestDistance < 0.008f) return null
+        return bestLabel to bestDistance
     }
 
     fun recordCaptureFailure(message: String) {
@@ -287,7 +309,7 @@ object BoardRecognizer {
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
         val templates = loadTemplates(prefs).toMutableMap()
         // Decode persisted user samples once per frame, not once for every board cell.
-        val userTemplates = loadUserVisualTemplates(prefs)
+        val userTemplates = cachedUserVisualTemplates(prefs)
         val guideTemplates = loadGuideTemplates(pixels, image.width, image.height, rowStride, pixelStride, xs, ys, cellW, cellH)
         guideTemplates.forEach { (level, features) ->
             templates[level] = listOf(features) + (templates[level] ?: emptyList())
@@ -637,6 +659,7 @@ object BoardRecognizer {
         oldLevels.forEach { edit.remove("rat_template_$it") }
         for (index in 0 until 16) edit.remove("empty_cell_$index")
         edit.putInt("vision_feature_version", FEATURE_VERSION).apply()
+        invalidateTemplateCache(prefs)
     }
 
     /**
@@ -679,7 +702,38 @@ object BoardRecognizer {
         return result
     }
 
+    private fun ensureTemplateCache(prefs: android.content.SharedPreferences) {
+        val revision = prefs.getLong(TEMPLATE_REVISION_KEY, 0L)
+        if (revision == cachedTemplatesRevision) return
+        synchronized(templateCacheLock) {
+            val currentRevision = prefs.getLong(TEMPLATE_REVISION_KEY, 0L)
+            if (currentRevision != cachedTemplatesRevision) {
+                cachedRatTemplates = loadTemplatesUncached(prefs)
+                cachedUserTemplates = loadUserVisualTemplatesUncached(prefs)
+                cachedTemplatesRevision = currentRevision
+            }
+        }
+    }
+
+    private fun cachedUserVisualTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
+        ensureTemplateCache(prefs)
+        return cachedUserTemplates
+    }
+
+    private fun invalidateTemplateCache(prefs: android.content.SharedPreferences) {
+        synchronized(templateCacheLock) {
+            val nextRevision = prefs.getLong(TEMPLATE_REVISION_KEY, 0L) + 1L
+            prefs.edit().putLong(TEMPLATE_REVISION_KEY, nextRevision).apply()
+            cachedTemplatesRevision = Long.MIN_VALUE
+        }
+    }
+
     private fun loadTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
+        ensureTemplateCache(prefs)
+        return cachedRatTemplates
+    }
+
+    private fun loadTemplatesUncached(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
         val levels = prefs.getString("rat_template_levels", "") ?: ""
         return levels.split(",").mapNotNull { it.toIntOrNull() }.associateWith { level ->
             (prefs.getString("rat_template_$level", "") ?: "").split("|").map { sample ->
@@ -690,24 +744,30 @@ object BoardRecognizer {
 
     private fun matchLevel(features: List<Float>, templates: Map<Int, List<List<Float>>>): Pair<Int, Float>? {
         if (templates.isEmpty() || features.size != 40) return null
-        val ranked = templates.mapNotNull { (level, samples) ->
-            val distances = samples.filter { it.size == 40 }.map { template ->
-                var colorDistance = 0f
+        var bestLevel = -1
+        var bestDistance = Float.MAX_VALUE
+        var secondDistance = Float.MAX_VALUE
+        for ((level, samples) in templates) {
+            var levelDistance = Float.MAX_VALUE
+            for (template in samples) {
+                var distance = 0f
                 for (i in 0 until 24) {
-                    val a = features[i]; val b = template[i]
-                    colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
+                    val a = features[i]
+                    val b = template[i]
+                    distance += (a - b) * (a - b) / (a + b + 0.0001f)
                 }
-                // The sprite's position within a cell is not part of its identity.
-                // Match by normalized foreground color histogram, not fixed tile coordinates.
-                colorDistance
+                if (distance < levelDistance) levelDistance = distance
             }
-            distances.minOrNull()?.let { level to it }
-        }.sortedBy { it.second }
-        val best = ranked.firstOrNull() ?: return null
-        // Reject visually ambiguous matches between two different levels.
-        if (best.second > 0.28f) return null
-        val secondDifferentLevel = ranked.drop(1).firstOrNull { it.first != best.first }
-        if (secondDifferentLevel != null && secondDifferentLevel.second - best.second < 0.012f) return null
-        return best.first to (1f - best.second / 0.28f).coerceIn(0f, 1f)
+            if (levelDistance < bestDistance) {
+                secondDistance = bestDistance
+                bestDistance = levelDistance
+                bestLevel = level
+            } else if (levelDistance < secondDistance) {
+                secondDistance = levelDistance
+            }
+        }
+        if (bestLevel < 0 || bestDistance > 0.28f) return null
+        if (secondDistance < Float.MAX_VALUE && secondDistance - bestDistance < 0.012f) return null
+        return bestLevel to (1f - bestDistance / 0.28f).coerceIn(0f, 1f)
     }
 }

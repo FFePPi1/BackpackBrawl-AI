@@ -26,12 +26,14 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.content.Intent
 
 class GameAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: GameAccessibilityService? = null
         @Volatile var foregroundPackageName: String? = null
+        private const val RAT_ATLAS_BASE64 = "$atlas"
     }
     private var overlay: CalibrationView? = null
     private var controlPanel: View? = null
@@ -296,20 +298,22 @@ class GameAccessibilityService : AccessibilityService() {
             textSize = 11f; setTextColor(0xFFE0E0E0.toInt())
         })
 
-        val guide = try { assets.open("rat_guide.jpg").use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
+        val guide = try {
+            val atlasBytes = Base64.decode(RAT_ATLAS_BASE64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(atlasBytes, 0, atlasBytes.size)
+        } catch (_: Exception) { null }
         val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
             addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая") + List(8) { "силуэт" }
-        // The bundled gameplay screenshot has the real evolution strip at the bottom:
-        // five sprites in each of two rows (levels 0..9). Higher levels are silhouettes.
-        val xCenters = floatArrayOf(0.16f, 0.30f, 0.45f, 0.59f, 0.74f)
-        val yCenters = floatArrayOf(0.810f, 0.862f)
+        // The atlas is cropped directly from the user's 17-stage in-game guide panel.
+        val spriteWidth = (guide?.width ?: 0) / 5
+        val spriteHeight = (guide?.height ?: 0) / 4
         for (level in 0..16) {
-            val row = if (level < 10) level / 5 else 1
-            val col = if (level < 10) level % 5 else 4
+            val row = level / 5
+            val col = level % 5
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -321,13 +325,9 @@ class GameAccessibilityService : AccessibilityService() {
                 contentDescription = "Крыса уровня $level"
             }
             if (guide != null) {
-                val cx = xCenters[col]
-                val cy = yCenters[row]
-                val cropW = (guide.width * 0.105f).toInt().coerceAtLeast(1)
-                val cropH = (guide.height * 0.045f).toInt().coerceAtLeast(1)
-                val left = (guide.width * cx - cropW / 2f).toInt().coerceIn(0, guide.width - cropW)
-                val top = (guide.height * cy - cropH / 2f).toInt().coerceIn(0, guide.height - cropH)
-                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
+                val left = col * spriteWidth
+                val top = row * spriteHeight
+                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, spriteWidth, spriteHeight))
             }
             card.addView(image, LinearLayout.LayoutParams(dp(62), dp(43)))
             card.addView(TextView(this).apply {

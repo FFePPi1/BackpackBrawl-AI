@@ -275,6 +275,13 @@ class GameAccessibilityService : AccessibilityService() {
         val targetFeatures = target.features.toList()
         AiDiagnosticLog.add("ОБУЧЕНИЕ запрос: cell=${target.index + 1}; kind=${target.kind}; level=${target.level}; confidence=${target.confidence}; frame=${BoardRecognizer.latestFrameId}")
         fun save(label: Int) {
+            // This prompt is opened only for an OCCUPIED cell. Label 0 means
+            // EMPTY, so accepting it here would poison later rat recognition.
+            if (target.kind == CellKind.OCCUPIED && label == 0) {
+                AiDiagnosticLog.add("ОБУЧЕНИЕ отклонено: cell=${target.index + 1}; попытка пометить занятую клетку как пустую")
+                Toast.makeText(this, "Это крыса — выбери уровень 0–999, не пустую клетку", Toast.LENGTH_LONG).show()
+                return
+            }
             val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label, target.index)
             if (!ok) {
                 Toast.makeText(this, "Образец не сохранён: в клетке недостаточно данных. Панель оставлена открытой.", Toast.LENGTH_LONG).show()
@@ -380,12 +387,8 @@ class GameAccessibilityService : AccessibilityService() {
         guide?.recycle()
         box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        actions.addView(Button(this).apply {
-            text = "Пустая клетка"; isAllCaps = false
-            minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
-            setPadding(dp(8), 0, dp(8), 0)
-            setOnClickListener { save(0) }
-        })
+        // This picker only handles occupied cells; an empty-cell action
+        // does not belong in the rat-training prompt.
         val customButton = Button(this).apply {
             text = "Другой уровень 0–999"; isAllCaps = false
             minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)

@@ -258,10 +258,16 @@ class GameAccessibilityService : AccessibilityService() {
             Toast.makeText(this, "Сначала дождись кадра игрового поля", Toast.LENGTH_LONG).show()
             return
         }
+        // Ask about a detected rat before an ambiguous/possibly empty tile.
+        // Previously UNKNOWN cells (often empty slots during animation) always won
+        // because their confidence is zero, so the user kept labelling the wrong cell.
         val target = cells
-            .filter { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && (it.level == null || it.confidence < 0.25f)) }
+            .filter { it.kind == CellKind.OCCUPIED && (it.level == null || it.confidence < 0.25f) }
             .minByOrNull { it.confidence }
-            ?: cells.filter { it.kind == CellKind.OCCUPIED }.minByOrNull { it.confidence }
+            ?: cells.filter { it.kind == CellKind.UNKNOWN }
+                .minByOrNull { it.confidence }
+            ?: cells.filter { it.kind == CellKind.OCCUPIED }
+                .minByOrNull { it.confidence }
         if (target == null) {
             Toast.makeText(this, "Нет клетки для уточнения уровня", Toast.LENGTH_LONG).show()
             return
@@ -271,9 +277,13 @@ class GameAccessibilityService : AccessibilityService() {
         val targetFeatures = target.features.toList()
         fun save(label: Int) {
             val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label)
+            if (!ok) {
+                Toast.makeText(this, "Образец не сохранён: в клетке недостаточно данных. Панель оставлена открытой.", Toast.LENGTH_LONG).show()
+                return
+            }
             removeTrainingPrompt()
-            Toast.makeText(this, if (ok) "Уровень сохранён. Продолжаю распознавание." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
-            if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.resumeAfterTraining() }, 250L)
+            Toast.makeText(this, "Уровень сохранён. Применяю образец ко всем похожим крысам и продолжаю автоигру.", Toast.LENGTH_LONG).show()
+            Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.resumeAfterTraining() }, 250L)
         }
 
         val box = LinearLayout(this).apply {
@@ -299,8 +309,14 @@ class GameAccessibilityService : AccessibilityService() {
 
         // Exact full progression screenshot supplied by the user and stored in app assets.
         // Each of the 17 sprites is cropped from its own position in the guide panel: 4+4+4+4+1.
-        val guide = try { assets.open("rat_guide_full.jpg").use { BitmapFactory.decodeStream(it) } }
-            catch (_: Exception) { null }
+        val guide = try {
+            assets.open("rat_guide_full.jpg").use { stream ->
+                BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inScaled = false
+                })
+            }
+        } catch (_: Exception) { null }
         val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
@@ -336,11 +352,20 @@ class GameAccessibilityService : AccessibilityService() {
                 val (fx, fy) = spriteCenters[level]
                 val cx = (guide.width * fx).toInt()
                 val cy = (guide.height * fy).toInt()
-                val cropW = (guide.width * 0.112f).toInt().coerceAtLeast(1)
-                val cropH = (guide.height * 0.048f).toInt().coerceAtLeast(1)
+                // The original guide has 17 ordered sprites: 4 + 4 + 4 + 4 + 1.
+                // Levels 9–16 are already black silhouettes in that exact source image.
+                val cropW = (guide.width * 0.098f).toInt().coerceAtLeast(1)
+                val cropH = (guide.height * 0.044f).toInt().coerceAtLeast(1)
                 val left = (cx - cropW / 2).coerceIn(0, guide.width - cropW)
                 val top = (cy - cropH / 2).coerceIn(0, guide.height - cropH)
-                image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
+                try {
+                    image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
+                } catch (_: Exception) {
+                    image.setImageDrawable(null)
+                }
+            } else {
+                image.contentDescription = "Изображение крысы уровня $level не загрузилось"
+                image.setBackgroundColor(0xFF5A6068.toInt())
             }
             card.addView(image, LinearLayout.LayoutParams(dp(58), dp(40)))
             card.addView(TextView(this).apply {
@@ -384,8 +409,8 @@ class GameAccessibilityService : AccessibilityService() {
             customRow.visibility = if (customRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
         box.addView(Button(this).apply {
-            text = "Пропустить"; isAllCaps = false
-            setOnClickListener { removeTrainingPrompt() }
+            text = "Остановить автоигру"; isAllCaps = false
+            setOnClickListener { dismissTrainingPrompt() }
         })
 
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE

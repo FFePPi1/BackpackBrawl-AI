@@ -273,8 +273,9 @@ class GameAccessibilityService : AccessibilityService() {
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val targetFeatures = target.features.toList()
+        AiDiagnosticLog.add("ОБУЧЕНИЕ запрос: cell=${target.index + 1}; kind=${target.kind}; level=${target.level}; confidence=${target.confidence}; frame=${BoardRecognizer.latestFrameId}")
         fun save(label: Int) {
-            val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label)
+            val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label, target.index)
             if (!ok) {
                 Toast.makeText(this, "Образец не сохранён: в клетке недостаточно данных. Панель оставлена открытой.", Toast.LENGTH_LONG).show()
                 return

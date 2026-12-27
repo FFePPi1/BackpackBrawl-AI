@@ -27,7 +27,7 @@ data class BoardSnapshot(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private const val FEATURE_VERSION = 4
-    private const val USER_TEMPLATE_MAX_DISTANCE = 0.22f
+    private const val USER_TEMPLATE_MAX_DISTANCE = 0.42f
     private const val LEVEL_TEMPLATE_MAX_DISTANCE = 0.32f
     private const val TEMPLATE_MIN_MARGIN = 0.025f
     private const val TEMPLATE_REVISION_KEY = "rat_templates_revision"
@@ -168,6 +168,12 @@ object BoardRecognizer {
         val updatedUserSamples = (userSamples.filterNot { it == sample } + sample).takeLast(MAX_SAMPLES_PER_LEVEL)
 
         val editor = prefs.edit().putString(userKey, updatedUserSamples.joinToString("|"))
+        if (label == 0 && cellIndex in 0..15) {
+            // Position-specific negative example from the user's explicit confirmation.
+            val encodedEmpty = sample
+            editor.putString("confirmed_empty_cell_$cellIndex", encodedEmpty)
+                .putString("empty_cell_$cellIndex", encodedEmpty)
+        }
         var ratSampleCount = 0
         if (label >= 1) {
             // UI level 0 (the brown rat) is stored as user label 1 and rat_template_0.
@@ -620,10 +626,29 @@ object BoardRecognizer {
         index: Int,
         sample: Sample
     ): Sample {
+        if (sample.features.size != 40) return sample
+
+        // Explicitly confirmed empty samples are position-specific and take priority.
+        val confirmed = prefs.getString("confirmed_empty_cell_$index", null)
+        if (!confirmed.isNullOrBlank()) {
+            val confirmedFeatures = confirmed.split(",").mapNotNull { it.toFloatOrNull() }
+            if (confirmedFeatures.size == 40) {
+                val confirmedDistance = featureDistance(sample.features, confirmedFeatures)
+                val hasRatSilhouette = sample.foregroundCount >= 4 && sample.largestForegroundComponent >= 3
+                if (confirmedDistance <= 0.22f && !hasRatSilhouette) {
+                    return Sample(CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features),
+                        (1f - confirmedDistance / 0.22f).coerceIn(0.55f, 0.99f), sample.features,
+                        sample.foregroundCount, sample.largestForegroundComponent)
+                }
+            }
+        }
+
         val key = "empty_cell_$index"
         val stored = prefs.getString(key, null)
         if (stored.isNullOrBlank()) {
-            if (sample.kind == CellKind.EMPTY && sample.confidence >= 0.8f) {
+            // A dark rat must not become an empty baseline. Require an almost featureless tile.
+            if (sample.kind == CellKind.EMPTY && sample.confidence >= 0.8f &&
+                sample.foregroundCount <= 2 && sample.largestForegroundComponent <= 2) {
                 if (emptyCandidateFingerprints[index] == sample.fingerprint) {
                     emptyCandidateFrames[index]++
                 } else {
@@ -639,16 +664,19 @@ object BoardRecognizer {
             return sample
         }
         val baseline = stored.split(",").mapNotNull { it.toFloatOrNull() }
-        if (baseline.size != 40 || sample.features.size != 40) return sample
+        if (baseline.size != 40) return sample
         val distance = featureDistance(sample.features, baseline)
         return when {
             distance <= 0.025f -> Sample(
-                CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features), (1f - distance / 0.025f).coerceIn(0.75f, 0.98f), sample.features
+                CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features), (1f - distance / 0.025f).coerceIn(0.75f, 0.98f), sample.features,
+                sample.foregroundCount, sample.largestForegroundComponent
             )
-            distance >= 0.07f -> Sample(
-                CellKind.OCCUPIED, fingerprint(CellKind.OCCUPIED, sample.features), ((distance - 0.07f) / 0.15f).coerceIn(0.55f, 0.95f), sample.features
-            )
-            else -> Sample(CellKind.UNKNOWN, fingerprint(CellKind.UNKNOWN, sample.features), 0f, sample.features)
+            // A changed baseline alone is not evidence of an occupied tile.
+            distance >= 0.07f && sample.foregroundCount >= 4 && sample.largestForegroundComponent >= 3 ->
+                Sample(CellKind.OCCUPIED, fingerprint(CellKind.OCCUPIED, sample.features),
+                    ((distance - 0.07f) / 0.15f).coerceIn(0.55f, 0.95f), sample.features,
+                    sample.foregroundCount, sample.largestForegroundComponent)
+            else -> sample
         }
     }
 

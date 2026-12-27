@@ -140,6 +140,23 @@ object BoardRecognizer {
         return true
     }
 
+    /**
+     * Clears all learned rat appearance samples while preserving the 4x4 board calibration.
+     * This includes both automatically learned merge/spawn samples and manually confirmed labels.
+     */
+    fun resetRatLearning(context: Context): Int {
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        val keys = prefs.all.keys.filter { key ->
+            key == "rat_template_levels" ||
+                key.startsWith("rat_template_") ||
+                key.startsWith("user_visual_templates_")
+        }
+        keys.forEach { editor.remove(it) }
+        editor.apply()
+        return keys.count { it.startsWith("user_visual_templates_") || it.startsWith("rat_template_") && it != "rat_template_levels" }
+    }
+
     fun userTemplateCounts(context: Context): Map<Int, Int> {
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         return prefs.all.keys.mapNotNull { key ->

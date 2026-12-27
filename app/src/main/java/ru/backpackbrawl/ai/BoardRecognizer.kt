@@ -150,7 +150,10 @@ object BoardRecognizer {
         val keys = prefs.all.keys.filter { key ->
             key == "rat_template_levels" ||
                 key.startsWith("rat_template_") ||
-                key.startsWith("user_visual_templates_")
+                key.startsWith("user_visual_templates_") ||
+                key == "guide_templates_seen" ||
+                key == "guide_levels_seen" ||
+                key == "unmatched_rat_cells"
         }
         keys.forEach { editor.remove(it) }
         editor.apply()

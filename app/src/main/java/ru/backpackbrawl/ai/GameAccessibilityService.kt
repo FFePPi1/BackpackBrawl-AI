@@ -399,20 +399,42 @@ class GameAccessibilityService : AccessibilityService() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         actions.addView(customButton)
+        val emptyConfirmation = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(0xFF343E49.toInt())
+            addView(TextView(this@GameAccessibilityService).apply {
+                text = "Подтвердить: клетка ${target.index + 1} действительно пустая? Образец будет сохранён как пустота. Если там крыса — нажми «Отмена»."
+                textSize = 11f
+                setTextColor(0xFFFFFFFF.toInt())
+            })
+            val confirmActions = LinearLayout(this@GameAccessibilityService).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            confirmActions.addView(Button(this@GameAccessibilityService).apply {
+                text = "Да, пусто"
+                isAllCaps = false
+                setOnClickListener { save(0, explicitlyConfirmedEmpty = true) }
+            }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            confirmActions.addView(Button(this@GameAccessibilityService).apply {
+                text = "Отмена"
+                isAllCaps = false
+                setOnClickListener { emptyConfirmation.visibility = View.GONE }
+            }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(confirmActions)
+        }
         actions.addView(Button(this).apply {
             text = "Это пустая клетка"; isAllCaps = false
             minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
             setPadding(dp(6), 0, dp(6), 0)
             setOnClickListener {
-                android.app.AlertDialog.Builder(this@GameAccessibilityService)
-                    .setTitle("Подтвердить пустую клетку?")
-                    .setMessage("Сохранить внешний вид клетки ${target.index + 1} как ПУСТО? Образец будет применяться к похожим пустым клеткам. Если здесь крыса — нажми «Отмена».")
-                    .setNegativeButton("Отмена", null)
-                    .setPositiveButton("Да, пусто") { _, _ -> save(0, explicitlyConfirmedEmpty = true) }
-                    .show()
+                emptyConfirmation.visibility = View.VISIBLE
+                AiDiagnosticLog.add("ОБУЧЕНИЕ: пользователь запросил подтверждение пустоты для cell=${target.index + 1}")
             }
         })
         box.addView(actions)
+        box.addView(emptyConfirmation)
         val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
         val levelInput = EditText(this).apply {
             hint = "0–999"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 14f

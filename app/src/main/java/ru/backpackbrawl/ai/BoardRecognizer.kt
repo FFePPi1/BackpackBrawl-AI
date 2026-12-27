@@ -251,9 +251,9 @@ object BoardRecognizer {
             if (userMatch != null) {
                 val label = userMatch.first
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
-                val level = if (label in 1..5) label - 1 else null
+                val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.20f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.34f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
                 val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind

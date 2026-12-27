@@ -78,8 +78,14 @@ object MovePlanner {
             other is SearchKey && depth == other.depth && chance == other.chance && state.contentEquals(other.state)
     }
 
-    private data class SearchMove(val cells: IntArray, val merges: Int, val changed: Boolean)
+    internal data class SearchMove(val cells: IntArray, val merges: Int, val changed: Boolean)
     private fun toSearchCells(board: BoardState) = IntArray(16) { board.cells[it] ?: EMPTY }
+
+    internal fun searchTransitionForTest(board: BoardState, direction: MoveDirection): SearchMove =
+        move(toSearchCells(board), direction)
+
+    internal fun searchLegalityForTest(board: BoardState, direction: MoveDirection): Boolean =
+        hasLegalMove(toSearchCells(board), direction)
 
     private fun move(cells: IntArray, direction: MoveDirection): SearchMove {
         val output = IntArray(16) { EMPTY }

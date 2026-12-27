@@ -60,6 +60,7 @@ object MovePlanner {
         val cache = HashMap<SearchKey, Double>(4096)
         var bestPlan: PlannedMove? = null
         for (direction in legal) {
+            if (Thread.currentThread().isInterrupted) break
             val result = board.move(direction)
             if (!result.changed) continue
             val future = chanceValue(toSearchCells(result.board), 1, depthLimit, cache)
@@ -141,6 +142,7 @@ object MovePlanner {
         }
         var total = 0.0
         for (index in cells.indices) {
+            if (Thread.currentThread().isInterrupted) return evaluate(cells)
             if (cells[index] == EMPTY) {
                 val spawned = cells.copyOf()
                 spawned[index] = BASE_RAT_LEVEL
@@ -158,6 +160,7 @@ object MovePlanner {
         cache[key]?.let { return it }
         var best = Double.NEGATIVE_INFINITY
         for (direction in MoveDirection.values()) {
+            if (Thread.currentThread().isInterrupted) return evaluate(cells)
             val result = move(cells, direction)
             if (!result.changed) continue
             val value = chanceValue(result.cells, depth + 1, depthLimit, cache) + result.merges * MERGE_REWARD

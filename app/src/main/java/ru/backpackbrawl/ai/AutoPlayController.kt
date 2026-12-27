@@ -40,8 +40,14 @@ class AutoPlayController(
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
-            tick()
-            if (running) handler.postDelayed(this, POLL_MS)
+            try {
+                tick()
+            } catch (error: Exception) {
+                // A transient frame/gesture exception must not kill the Handler loop.
+                publishStatus("Временная ошибка автоигры: ${error.message ?: error.javaClass.simpleName}. Повторяю проверку автоматически…")
+            } finally {
+                if (running) handler.postDelayed(this, POLL_MS)
+            }
         }
     }
 
@@ -321,8 +327,9 @@ class AutoPlayController(
             moveRetryCount = 1
             if (!service.swipe(plan.direction.name)) {
                 waitingForMove = true
-                moveDeadline = Long.MAX_VALUE
-                publishStatus("Android не принял свайп с первого раза и отклонил повтор. Сеанс не остановлен; жду следующие кадры.")
+                moveRetryCount = 0
+                moveDeadline = System.currentTimeMillis() + 1200L
+                publishStatus("Android не принял свайп с двух попыток. Автоигра сама проверит состояние и повторит отправку.")
                 return
             }
         }
@@ -335,22 +342,31 @@ class AutoPlayController(
         publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
     }
 
-    /** Retry a missed accessibility gesture once, then keep the session alive. */
+    /** Retry a missed gesture once; if the board still did not change, re-read and re-plan. */
     private fun retryOrWaitForMove() {
         if (moveRetryCount == 0) {
             moveRetryCount = 1
             val direction = lastMoveDirection
             val accepted = direction != null && GameAccessibilityService.instance?.swipe(direction.name) == true
-            // After one retry, never spam the board. Wait for a new observed state.
-            moveDeadline = Long.MAX_VALUE
+            moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
             publishStatus(if (accepted)
-                "Игра не подтвердила первый свайп. Повторно отправил его один раз; продолжаю ждать поле без перезапуска автоигры."
+                "Свайп не изменил поле с первого раза. Повторно отправил его; проверяю результат ещё раз."
             else
-                "Свайп не подтвердился. Автоигра остаётся включённой и ждёт новые кадры; нажимать Play заново не нужно.")
-        } else {
-            moveDeadline = Long.MAX_VALUE
-            publishStatus("Жду фактического изменения поля. Сеанс автоигры сохранён; повторных свайпов вслепую не будет.")
+                "Android пока не принял свайп. Не останавливаю сеанс — через несколько секунд заново проверю поле.")
+            return
         }
+
+        // Do not wait forever on a stale/unchanged board. Drop the pending action,
+        // reprocess the latest frame and let the planner choose from observed state.
+        waitingForMove = false
+        expectedBoardAfterMove = null
+        pendingMerges = emptyList()
+        lastMoveDirection = null
+        moveRetryCount = 0
+        stableFingerprint = emptyList()
+        stableFrames = 0
+        lastProcessedFrameId = (BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId) - 1L
+        publishStatus("Поле не подтвердило ход. Перечитываю текущее состояние и пересчитываю направление без перезапуска автоигры.")
     }
 
     private fun matchesExpectedTransition(
@@ -376,7 +392,7 @@ class AutoPlayController(
         private const val POLL_MS = 120L
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
-        private const val MOVE_TIMEOUT_MS = 12000L
+        private const val MOVE_TIMEOUT_MS = 4200L
         private const val FRAME_STALE_MS = 3500L
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
         private const val REQUIRED_STABLE_FRAMES = 2

@@ -251,7 +251,9 @@ class AutoPlayController(
             val guideCount = prefs.getInt("guide_templates_seen", 0)
             val guideLevels = prefs.getString("guide_levels_seen", "").orEmpty().ifBlank { "нет" }
             val unmatched = prefs.getString("unmatched_rat_cells", "").orEmpty().ifBlank { "нет" }
-            stop("Распознавание не прошло проверку. Образцов с полоски эволюции: $guideCount/5 (уровни: $guideLevels). Пустых клеток: ${board.count { it.kind == CellKind.EMPTY }}, крыс: ${board.count { it.kind == CellKind.OCCUPIED }}, неизвестно: ${board.count { it.kind == CellKind.UNKNOWN }}. Крысы без уровня: $unmatched. Нераспознанные клетки: ${unknownCells.joinToString().ifBlank { "нет" }}.")
+            publishStatus("Нужно уточнение клетки. Открываю обучение поверх игры…")
+            GameAccessibilityService.instance?.showTrainingPrompt()
+            stop("Ожидаю подсказку по распознаванию. После ответа ИИ продолжит проверку.")
             return
         }
 

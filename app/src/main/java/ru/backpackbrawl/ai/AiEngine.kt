@@ -11,7 +11,21 @@ class AiEngine(context: Context) {
 
     fun chooseMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
         val startedAt = System.nanoTime()
-        val plan = MovePlanner.bestMove(board, excludedDirections)
+        val observedSpawnCounts = (prefs.getString("observed_spawn_level_counts", "") ?: "")
+            .split(",").mapNotNull { token ->
+                val pair = token.split(":")
+                if (pair.size != 2) null else {
+                    val level = pair[0].toIntOrNull()
+                    val count = pair[1].toIntOrNull()
+                    if (level != null && level >= 0 && count != null && count > 0) level to count.toDouble() else null
+                }
+            }.toMap()
+        // Keep a small level-zero prior until enough real spawns have been observed.
+        val spawnWeights = (observedSpawnCounts.keys + 0).distinct().map { level ->
+            level to ((observedSpawnCounts[level] ?: 0.0) + if (level == 0) 2.0 else 0.0)
+        }
+        AiDiagnosticLog.add("МОДЕЛЬ ПОЯВЛЕНИЯ: " + spawnWeights.joinToString { "${it.first}:${"%.2f".format(java.util.Locale.US, it.second)}" })
+        val plan = MovePlanner.bestMove(board, excludedDirections, spawnWeights)
         val durationMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
         prefs.edit()
             .putLong("last_planner_duration_ms", durationMs)

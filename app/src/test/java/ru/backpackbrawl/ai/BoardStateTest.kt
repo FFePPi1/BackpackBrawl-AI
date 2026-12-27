@@ -146,6 +146,23 @@ class BoardStateTest {
         assertFalse(board.move(MoveDirection.DOWN).changed)
     }
 
+
+    @Test fun plannerSkipsDirectionThatFailedOnTheCurrentBoard() {
+        val board = BoardState(listOf(
+            0,1,2,3,
+            4,5,6,7,
+            null,null,0,3,
+            null,null,null,1
+        ))
+        val legal = board.legalMoves()
+        assertTrue(legal.isNotEmpty())
+        val rejected = legal.first()
+        val plan = MovePlanner.bestMove(board, setOf(rejected))
+        assertNotNull(plan)
+        assertNotEquals(rejected, plan!!.direction)
+        assertTrue(legal.contains(plan.direction))
+    }
+
     @Test fun transitionVerifierAllowsOneSpawnButRejectsMultipleExtras() {
         val expected = BoardState(listOf(1,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
         fun observations(extra: List<Int>): List<CellObservation> {

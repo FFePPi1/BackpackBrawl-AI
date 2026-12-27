@@ -258,7 +258,7 @@ class AutoPlayController(
             }
             waitingForMove = false
             expectedBoardAfterMove = null
-            publishStatus("Поле изменилось и прошло проверку. Автоматически изучено примеров: $learned (слияния и новая базовая крыса). Проверяю следующий ход…")
+            publishStatus("Фактическое поле принято. Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
             stableFrames = 0

@@ -324,6 +324,27 @@ class BoardStateTest {
         )
     }
 
+    @Test fun ratTemplateMatcherIgnoresSmallPositionShiftsInsideATile() {
+        val centered = MutableList(40) { 0f }
+        centered[0] = 1f
+        centered[8] = 1f
+        centered[16] = 1f
+        centered[24 + 1 * 4 + 1] = 0.8f
+        centered[24 + 1 * 4 + 2] = 0.4f
+
+        val shifted = centered.toMutableList()
+        shifted[24 + 1 * 4 + 1] = 0f
+        shifted[24 + 1 * 4 + 2] = 0.8f
+        shifted[24 + 1 * 4 + 3] = 0.4f
+
+        val result = BoardRecognizer.matchUserVisualTemplateForTest(
+            mapOf(1 to listOf(centered)),
+            shifted
+        )
+        assertNotNull("A small within-tile sprite shift must keep the learned level", result)
+        assertEquals(1, result!!.first)
+    }
+
     @Test fun ratTemplateMatcherRejectsAmbiguousClasses() {
         val sample = MutableList(40) { 0f }
         sample[0] = 1f

@@ -387,4 +387,37 @@ class BoardStateTest {
         assertNull("Identical templates with different labels must remain unresolved", result)
     }
 
+    @Test fun plannerUsesObservedSpawnLevelsBeyondLevelZero() {
+        val board = BoardState(listOf(
+            0, 1, null, null,
+            2, 3, null, null,
+            null, null, null, null,
+            null, null, null, null
+        ))
+        val plan = MovePlanner.bestMove(
+            board,
+            emptySet(),
+            listOf(0 to 0.25, 4 to 0.50, 9 to 0.25)
+        )
+        assertNotNull(plan)
+        assertTrue(board.legalMoves().contains(plan!!.direction))
+        assertTrue(plan.result.changed)
+    }
+
+    @Test fun plannerIgnoresInvalidSpawnWeightsAndFallsBackSafely() {
+        val board = BoardState(listOf(
+            0, 0, null, null,
+            null, null, null, null,
+            null, null, null, null,
+            null, null, null, null
+        ))
+        val plan = MovePlanner.bestMove(
+            board,
+            emptySet(),
+            listOf(-1 to 5.0, 4 to 0.0, 7 to Double.NaN)
+        )
+        assertNotNull(plan)
+        assertTrue(board.legalMoves().contains(plan!!.direction))
+    }
+
 }

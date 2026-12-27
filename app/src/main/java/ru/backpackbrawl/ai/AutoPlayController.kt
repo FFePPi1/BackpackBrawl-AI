@@ -70,6 +70,7 @@ class AutoPlayController(
             publishStatus("Автоигра уже запущена. Текущий этап: анализ игрового поля.")
             return
         }
+        AiDiagnosticLog.add("=== НОВЫЙ ЗАПУСК АВТОИГРЫ ===")
         val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         prefs.edit()
             .putInt("guide_templates_seen", 0)
@@ -151,6 +152,7 @@ class AutoPlayController(
     }
 
     private fun publishStatus(message: String) {
+        AiDiagnosticLog.add("СТАТУС: $message")
         appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .putString("autoplay_status", message)
             .apply()
@@ -280,6 +282,24 @@ class AutoPlayController(
             publishStatus("Автоигра: проверяю стабильность поля ($stableFrames/$REQUIRED_STABLE_FRAMES).")
             return
         }
+        if (stableFrames == REQUIRED_STABLE_FRAMES) {
+            val boardText = board.joinToString(" | ") { cell ->
+                when (cell.kind) {
+                    CellKind.EMPTY -> "пусто"
+                    CellKind.UNKNOWN -> "НЕИЗВЕСТНО"
+                    CellKind.OCCUPIED -> "крыса=${cell.level?.toString() ?: "?"}, уверенность=${"%.2f".format(java.util.Locale.US, cell.confidence)}"
+                }
+            }
+            AiDiagnosticLog.add("ПОЛЕ кадр#$frameId: $boardText")
+            AiDiagnosticLog.add("КЛЕТКИ: " + board.joinToString { cell ->
+                val value = when (cell.kind) {
+                    CellKind.EMPTY -> "·"
+                    CellKind.UNKNOWN -> "?"
+                    CellKind.OCCUPIED -> "К${cell.level ?: "?"}"
+                }
+                "${cell.index + 1}:$value"
+            })
+        }
 
         if (waitingForMove) {
             if (fingerprint == beforeFingerprint) {
@@ -371,6 +391,12 @@ class AutoPlayController(
         // A delayed/dropped gesture is not evidence that a direction is illegal.
         // Never blacklist all legal directions; retry from the next genuine frame.
         val excluded = emptySet<MoveDirection>()
+        val options = MoveDirection.values().joinToString(" ; ") { direction ->
+            val transition = board.move(direction)
+            "${direction.name}: ${if (transition.changed) "допустим" else "без изменения"}, слияний=${transition.merges}, пустых=${transition.board.emptyCount()}"
+        }
+        AiDiagnosticLog.add("ВАРИАНТЫ: $options")
+        AiDiagnosticLog.add("ПОИСК: поле=${board.cells.joinToString(",") { it?.toString() ?: "." }}; занято=${16 - board.emptyCount()}; пусто=${board.emptyCount()}")
         publishStatus("Анализирую варианты хода в фоне…")
         planningFuture = plannerExecutor.submit {
             val result = runCatching { AiEngine(appContext).chooseMove(board, excluded) }
@@ -454,6 +480,7 @@ class AutoPlayController(
             return
         }
         movesMade++
+        AiDiagnosticLog.add("РЕШЕНИЕ: ход #$movesMade ${plan.direction.name}; оценка=${plan.score}; слияний=${simulated.merges}; прогноз=${simulated.board.cells.joinToString(",") { it?.toString() ?: "." }}")
         appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .putInt("autoplay_moves", movesMade)
             .putString("autoplay_last_direction", plan.direction.name)
@@ -477,6 +504,7 @@ class AutoPlayController(
             moveRetryCount = 0
         }
         moveRetryCount++
+        AiDiagnosticLog.add("ТАЙМАУТ: не увидел подтверждённое изменение после свайпа ${direction?.name ?: "?"}; попытка $moveRetryCount/$MAX_MOVE_ATTEMPTS; frame=${BoardRecognizer.latestSnapshot?.frameId}; frameAge=${BoardRecognizer.latestSnapshot?.capturedAtMs?.let { System.currentTimeMillis() - it }}мс")
         waitingForMove = false
         expectedBoardAfterMove = null
         pendingMerges = emptyList()

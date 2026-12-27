@@ -277,8 +277,11 @@ class GameAccessibilityService : AccessibilityService() {
                 val ok = BoardRecognizer.saveUserVisualTemplate(this@GameAccessibilityService, target.index, kind)
                 removeTrainingPrompt()
                 Toast.makeText(this@GameAccessibilityService,
-                    if (ok) "Образец сохранён. Обновляю распознавание." else "Не удалось сохранить образец — дождись нового кадра.",
+                    if (ok) "Образец сохранён. Продолжаю распознавание." else "Не удалось сохранить образец — дождись нового кадра.",
                     Toast.LENGTH_LONG).show()
+                if (ok) Handler(Looper.getMainLooper()).postDelayed({
+                    ScreenCaptureService.instance?.startAutoplay()
+                }, 500L)
             }
         }
         box.addView(title); box.addView(hint)

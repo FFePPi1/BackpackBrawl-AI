@@ -209,7 +209,11 @@ object BoardRecognizer {
         // Compare cumulative color distributions (earth-mover style), not exact
         // histogram bins. Small animation/lighting changes should not make a known rat
         // become unknown again after it moves to another cell.
-        if (best.second > 0.34f || (second != null && second.second - best.second < 0.020f)) return null
+        // A directly confirmed sample must remain usable after the rat moves to another
+        // cell or its sprite is animated. Accept a close absolute match even when two
+        // visually similar stages have a small margin; exact saved samples score near 0.
+        if (best.second > 0.50f) return null
+        if (best.second > 0.14f && second != null && second.second - best.second < 0.008f) return null
         return best.first to best.second
     }
 
@@ -285,7 +289,7 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.34f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
                 val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind

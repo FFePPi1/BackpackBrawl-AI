@@ -27,6 +27,9 @@ data class BoardSnapshot(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private const val FEATURE_VERSION = 4
+    private const val USER_TEMPLATE_MAX_DISTANCE = 0.22f
+    private const val LEVEL_TEMPLATE_MAX_DISTANCE = 0.32f
+    private const val TEMPLATE_MIN_MARGIN = 0.025f
     private const val TEMPLATE_REVISION_KEY = "rat_templates_revision"
     private val templateCacheLock = Any()
     @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
@@ -234,7 +237,9 @@ object BoardRecognizer {
         for ((label, samples) in templates) {
             var labelDistance = Float.MAX_VALUE
             for (sample in samples) {
-                val distance = visualColorDistance(features, sample)
+                // Color alone made one brown-rat sample match unrelated rats.
+                // Include the 4x4 spatial luminance descriptor as well.
+                val distance = featureDistance(features, sample)
                 if (distance < labelDistance) labelDistance = distance
             }
             if (labelDistance < bestDistance) {
@@ -245,10 +250,17 @@ object BoardRecognizer {
                 secondDistance = labelDistance
             }
         }
-        if (bestLabel < 0 || bestDistance > 0.50f) return null
-        if (bestDistance > 0.14f && secondDistance - bestDistance < 0.008f) return null
+        // A manually labelled sample is a narrow visual class, not a wildcard.
+        // If it is not a close and unambiguous match, leave the level unknown.
+        if (bestLabel < 0 || bestDistance > USER_TEMPLATE_MAX_DISTANCE) return null
+        if (secondDistance < Float.MAX_VALUE && secondDistance - bestDistance < TEMPLATE_MIN_MARGIN) return null
         return bestLabel to bestDistance
     }
+
+    internal fun matchUserVisualTemplateForTest(
+        templates: Map<Int, List<List<Float>>>,
+        features: List<Float>
+    ): Pair<Int, Float>? = matchUserVisualTemplate(templates, features)
 
     fun recordCaptureFailure(message: String) {
         latestCaptureError = message
@@ -604,24 +616,6 @@ object BoardRecognizer {
         }
     }
 
-    private fun visualColorDistance(a: List<Float>, b: List<Float>): Float {
-        if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
-        var total = 0f
-        for (channel in 0..2) {
-            var cumulativeA = 0f
-            var cumulativeB = 0f
-            var channelDistance = 0f
-            for (bin in 0..6) {
-                val index = channel * 8 + bin
-                cumulativeA += a[index]
-                cumulativeB += b[index]
-                channelDistance += kotlin.math.abs(cumulativeA - cumulativeB)
-            }
-            total += channelDistance / 7f
-        }
-        return total / 3f
-    }
-
     private fun featureDistance(a: List<Float>, b: List<Float>): Float {
         if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
         var colorDistance = 0f
@@ -756,12 +750,9 @@ object BoardRecognizer {
         for ((level, samples) in templates) {
             var levelDistance = Float.MAX_VALUE
             for (template in samples) {
-                var distance = 0f
-                for (i in 0 until 24) {
-                    val a = features[i]
-                    val b = template[i]
-                    distance += (a - b) * (a - b) / (a + b + 0.0001f)
-                }
+                // Use both color distribution and the spatial descriptor.
+                // Histogram-only matching collapsed visually different stages into one class.
+                val distance = featureDistance(features, template)
                 if (distance < levelDistance) levelDistance = distance
             }
             if (levelDistance < bestDistance) {
@@ -772,8 +763,8 @@ object BoardRecognizer {
                 secondDistance = levelDistance
             }
         }
-        if (bestLevel < 0 || bestDistance > 0.28f) return null
-        if (secondDistance < Float.MAX_VALUE && secondDistance - bestDistance < 0.012f) return null
-        return bestLevel to (1f - bestDistance / 0.28f).coerceIn(0f, 1f)
+        if (bestLevel < 0 || bestDistance > LEVEL_TEMPLATE_MAX_DISTANCE) return null
+        if (secondDistance < Float.MAX_VALUE && secondDistance - bestDistance < TEMPLATE_MIN_MARGIN) return null
+        return bestLevel to (1f - bestDistance / LEVEL_TEMPLATE_MAX_DISTANCE).coerceIn(0f, 1f)
     }
 }

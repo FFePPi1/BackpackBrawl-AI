@@ -33,7 +33,6 @@ class GameAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: GameAccessibilityService? = null
         @Volatile var foregroundPackageName: String? = null
-        private const val RAT_ATLAS_BASE64 = "$atlas"
     }
     private var overlay: CalibrationView? = null
     private var controlPanel: View? = null
@@ -298,19 +297,23 @@ class GameAccessibilityService : AccessibilityService() {
             textSize = 11f; setTextColor(0xFFE0E0E0.toInt())
         })
 
-        val guide = try {
-            val atlasBytes = Base64.decode(RAT_ATLAS_BASE64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(atlasBytes, 0, atlasBytes.size)
-        } catch (_: Exception) { null }
+        // This is the original full game screenshot bundled in assets. Crop the
+        // actual evolution strip, not guessed atlas grid cells (which produced blanks).
+        val guide = try { assets.open("rat_guide.jpg").use { BitmapFactory.decodeStream(it) } }
+            catch (_: Exception) { null }
         val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
             addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая") + List(8) { "силуэт" }
-        // The atlas is cropped directly from the user's 17-stage in-game guide panel.
-        val spriteWidth = (guide?.width ?: 0) / 5
-        val spriteHeight = (guide?.height ?: 0) / 4
+        // The currently bundled game screenshot visibly contains stages 0..9.
+        // Higher locked stages are shown as silhouettes until the full guide-panel
+        // screenshot with their individual silhouettes is supplied.
+        val xCenters = floatArrayOf(0.19f, 0.37f, 0.56f, 0.75f, 0.92f)
+        val yCenters = floatArrayOf(0.785f, 0.84f)
+        val spriteWidth = ((guide?.width ?: 0) * 0.12f).toInt().coerceAtLeast(1)
+        val spriteHeight = ((guide?.height ?: 0) * 0.045f).toInt().coerceAtLeast(1)
         for (level in 0..16) {
             val row = level / 5
             val col = level % 5
@@ -325,21 +328,26 @@ class GameAccessibilityService : AccessibilityService() {
                 contentDescription = "Крыса уровня $level"
             }
             if (guide != null) {
-                val left = col * spriteWidth
-                val top = row * spriteHeight
+                val sourceLevel = if (level <= 9) level else 9
+                val sourceRow = sourceLevel / 5
+                val sourceCol = sourceLevel % 5
+                val cx = (guide.width * xCenters[sourceCol]).toInt()
+                val cy = (guide.height * yCenters[sourceRow]).toInt()
+                val left = (cx - spriteWidth / 2).coerceIn(0, guide.width - spriteWidth)
+                val top = (cy - spriteHeight / 2).coerceIn(0, guide.height - spriteHeight)
                 image.setImageBitmap(Bitmap.createBitmap(guide, left, top, spriteWidth, spriteHeight))
             }
-            card.addView(image, LinearLayout.LayoutParams(dp(62), dp(43)))
+            card.addView(image, LinearLayout.LayoutParams(dp(56), dp(38)))
             card.addView(TextView(this).apply {
-                text = if (level < ratNames.size) "$level • ${ratNames[level]}" else "Уровень $level"; textSize = 9f; setTextColor(0xFFFFFFFF.toInt())
+                text = if (level < 10) "$level • ${ratNames[level]}" else "$level • закрытый силуэт"; textSize = 9f; setTextColor(0xFFFFFFFF.toInt())
                 gravity = Gravity.CENTER
             })
             card.setOnClickListener { save(level + 1) }
-            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(72), dp(70)).apply {
-                marginEnd = dp(4)
+            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(64), dp(62)).apply {
+                marginEnd = dp(3)
             })
         }
-        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)))
+        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(Button(this).apply {
             text = "Пустая клетка"; isAllCaps = false

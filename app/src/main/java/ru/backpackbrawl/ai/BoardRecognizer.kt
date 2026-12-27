@@ -202,6 +202,7 @@ object BoardRecognizer {
         if (sampleIndex !in samples.indices) return false
         samples.removeAt(sampleIndex)
         prefs.edit().putString(key, samples.joinToString("|")).apply()
+        invalidateTemplateCache(prefs)
         return true
     }
 

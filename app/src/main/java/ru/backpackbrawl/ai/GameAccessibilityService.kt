@@ -251,13 +251,14 @@ class GameAccessibilityService : AccessibilityService() {
     }
 
     /** Ask for one uncertain cell using a compact horizontal rat-level picker. */
-    fun showTrainingPrompt() {
-        if (trainingPanel != null || wm == null) return
-        val cells = BoardRecognizer.latestBoard
-        if (cells.size != 16) {
-            Toast.makeText(this, "Сначала дождись кадра игрового поля", Toast.LENGTH_LONG).show()
-            return
+    fun showTrainingPrompt(): Boolean {
+        val manager = wm ?: return false
+        trainingPanel?.let { existing ->
+            if (existing.isAttachedToWindow) return true
+            trainingPanel = null
         }
+        val cells = BoardRecognizer.latestBoard
+        if (cells.size != 16) return false
         // Ask about a detected rat before an ambiguous/possibly empty tile.
         // Previously UNKNOWN cells (often empty slots during animation) always won
         // because their confidence is zero, so the user kept labelling the wrong cell.
@@ -268,10 +269,7 @@ class GameAccessibilityService : AccessibilityService() {
                 .minByOrNull { it.confidence }
             ?: cells.filter { it.kind == CellKind.OCCUPIED }
                 .minByOrNull { it.confidence }
-        if (target == null) {
-            Toast.makeText(this, "Нет клетки для уточнения уровня", Toast.LENGTH_LONG).show()
-            return
-        }
+        if (target == null || target.features.size != 40) return false
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val targetFeatures = target.features.toList()
@@ -426,8 +424,13 @@ class GameAccessibilityService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(2)
         }
-        try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
-            Toast.makeText(this, "Не удалось показать панель выбора крысы", Toast.LENGTH_LONG).show()
+        return try {
+            manager.addView(box, lp)
+            trainingPanel = box
+            true
+        } catch (_: Exception) {
+            trainingPanel = null
+            false
         }
     }
 

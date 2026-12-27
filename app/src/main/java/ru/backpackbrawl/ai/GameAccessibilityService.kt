@@ -28,6 +28,7 @@ class GameAccessibilityService : AccessibilityService() {
     }
     private var overlay: CalibrationView? = null
     private var controlPanel: View? = null
+    private var trainingPanel: View? = null
     private var wm: WindowManager? = null
     private val points = mutableListOf<Pair<Float,Float>>()
     @Volatile private var forwardingCalibrationTap = false
@@ -200,6 +201,8 @@ class GameAccessibilityService : AccessibilityService() {
         start.contentDescription = "Запустить автоигру"
         val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }
         stop.contentDescription = "Остановить автоигру"
+        val learn = button("Учить") { showTrainingPrompt() }
+        learn.contentDescription = "Обучить распознавание по текущей клетке"
         val info = button("4×4") {
             val cells = BoardRecognizer.latestBoard
             val summary = if (cells.size != 16) "Поле ещё не распознано" else
@@ -218,7 +221,7 @@ class GameAccessibilityService : AccessibilityService() {
             addControlPanelView(mini, dp(6), dp(42))
         }
         hide.contentDescription = "Свернуть панель"
-        panel.addView(handle); panel.addView(start); panel.addView(stop); panel.addView(info); panel.addView(hide)
+        panel.addView(handle); panel.addView(start); panel.addView(stop); panel.addView(info); panel.addView(learn); panel.addView(hide)
         handle.setOnTouchListener(object : View.OnTouchListener {
             var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
             override fun onTouch(v: View, e: MotionEvent): Boolean {
@@ -237,6 +240,64 @@ class GameAccessibilityService : AccessibilityService() {
             }
         })
         addControlPanelView(panel, dp(6), dp(42))
+    }
+
+    /** Ask the user to label one uncertain live cell; the learned example is kept in app preferences. */
+    fun showTrainingPrompt() {
+        if (trainingPanel != null || wm == null) return
+        val cells = BoardRecognizer.latestBoard
+        if (cells.size != 16) {
+            Toast.makeText(this, "Сначала дождись кадра игрового поля", Toast.LENGTH_LONG).show()
+            return
+        }
+        val target = cells.firstOrNull { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }
+            ?: cells.firstOrNull { it.kind == CellKind.OCCUPIED }
+        if (target == null) {
+            Toast.makeText(this, "Нет клетки для обучения. Сначала дождись распознавания поля.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(0xF0222932.toInt())
+        }
+        val title = TextView(this).apply {
+            text = "Помоги ИИ запомнить клетку №${target.index + 1} из 16"
+            textSize = 15f; setTextColor(0xFFFFFFFF.toInt())
+        }
+        val hint = TextView(this).apply {
+            text = "Выбери, что сейчас находится в этой клетке. Ответ сохранится и будет использоваться в следующих запусках."
+            textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
+        }
+        fun option(label: String, kind: Int) = Button(this).apply {
+            text = label; isAllCaps = false
+            setOnClickListener {
+                val ok = BoardRecognizer.saveUserVisualTemplate(this@GameAccessibilityService, target.index, kind)
+                removeTrainingPrompt()
+                Toast.makeText(this@GameAccessibilityService,
+                    if (ok) "Образец сохранён. Обновляю распознавание." else "Не удалось сохранить образец — дождись нового кадра.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+        box.addView(title); box.addView(hint)
+        box.addView(option("0 — Пустая клетка", 0))
+        box.addView(option("1 — Коричневая крыса (базовый уровень)", 1))
+        box.addView(option("2 — Серая крыса (следующий уровень)", 2))
+        box.addView(Button(this).apply { text = "Пропустить"; isAllCaps = false; setOnClickListener { removeTrainingPrompt() } })
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(90) }
+        try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось показать окно обучения", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun removeTrainingPrompt() {
+        try { trainingPanel?.let { wm?.removeView(it) } } catch (_: Exception) { }
+        trainingPanel = null
     }
 
     private fun addControlPanelView(view: View, x: Int, y: Int) {
@@ -291,6 +352,7 @@ class GameAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         removeOverlay()
         removeControlPanel()
+        removeTrainingPrompt()
         instance = null
         foregroundPackageName = null
         super.onDestroy()

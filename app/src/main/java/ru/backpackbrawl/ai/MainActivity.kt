@@ -34,7 +34,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AiDiagnosticLog.clear()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -169,6 +168,10 @@ class MainActivity : Activity() {
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
         setContentView(scroll)
+        if (intent?.getBooleanExtra("upload_diagnostic_log", false) == true) {
+            intent.removeExtra("upload_diagnostic_log")
+            window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+        }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
         }
@@ -189,6 +192,10 @@ class MainActivity : Activity() {
             if (intent.getBooleanExtra("show_capture_diagnostics", false)) {
                 intent.removeExtra("show_capture_diagnostics")
                 window.decorView.post { showCaptureDiagnostics() }
+            }
+            if (intent.getBooleanExtra("upload_diagnostic_log", false)) {
+                intent.removeExtra("upload_diagnostic_log")
+                window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
             }
         }
     }

@@ -62,6 +62,7 @@ class AutoPlayController(
             try {
                 tick()
             } catch (error: Exception) {
+                AiDiagnosticLog.add("ОШИБКА ЦИКЛА: ${error.javaClass.simpleName}: ${error.message ?: "без сообщения"}; stack=${error.stackTrace.take(4).joinToString(" <- ")}")
                 // A transient frame/gesture exception must not kill the Handler loop.
                 publishStatus("Временная ошибка автоигры: ${error.message ?: error.javaClass.simpleName}. Повторяю проверку автоматически…")
             } finally {
@@ -138,7 +139,8 @@ class AutoPlayController(
     }
 
     fun stop(message: String = "Автоигра остановлена.") {
-        AiDiagnosticLog.add("СТОП ПРИЧИНА: $message")
+        val caller = Throwable().stackTrace.drop(1).firstOrNull { !it.className.contains("AutoPlayController") }
+        AiDiagnosticLog.add("СТОП ПРИЧИНА: $message; вызов=${caller?.className}#${caller?.methodName}:${caller?.lineNumber}")
         running = false
         planningGeneration++ // Ignore any result still being calculated in the background.
         planningFuture?.cancel(true)
@@ -225,6 +227,13 @@ class AutoPlayController(
 
     private fun tick() {
         if (waitingForTraining) return
+        if (waitingForGesture) {
+            if (System.currentTimeMillis() > gestureDeadlineMs) {
+                val direction = lastMoveDirection
+                if (direction != null) handleGestureResult(direction, false, "таймаут callback Android")
+            }
+            if (waitingForGesture) return
+        }
         if (planning) {
             val elapsed = System.currentTimeMillis() - planningStartedAtMs
             if (planningStartedAtMs > 0L && elapsed > PLANNER_WATCHDOG_MS) {
@@ -274,13 +283,6 @@ class AutoPlayController(
             moveRetryCount = 0
         }
         val nowMs = System.currentTimeMillis()
-        if (waitingForGesture) {
-            if (nowMs > gestureDeadlineMs) {
-                val direction = lastMoveDirection
-                if (direction != null) handleGestureResult(direction, false, "таймаут callback Android")
-            }
-            if (waitingForGesture) return
-        }
         val frameAge = nowMs - snapshot.capturedAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
@@ -668,6 +670,11 @@ class AutoPlayController(
         moveRetryCount = rejectedDirections.size
         AiDiagnosticLog.add("ТАЙМАУТ: не увидел подтверждённое изменение после свайпа ${direction?.name ?: "?"}; направление исключено для текущего поля ($moveRetryCount/4); frame=${BoardRecognizer.latestSnapshot?.frameId}; frameAge=${BoardRecognizer.latestSnapshot?.capturedAtMs?.let { System.currentTimeMillis() - it }}мс")
         waitingForMove = false
+        waitingForGesture = false
+        gestureDeadlineMs = 0L
+        gestureCompletedAtMs = 0L
+        gestureSettleUntilMs = 0L
+        postGestureFrameBarrierId = -1L
         beforeBoardState = null
         expectedBoardAfterMove = null
         pendingMerges = emptyList()

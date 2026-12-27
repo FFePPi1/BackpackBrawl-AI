@@ -310,4 +310,30 @@ class BoardStateTest {
         assertTrue(plan.result.changed)
     }
 
+    @Test fun ratTemplateMatcherUsesSpatialFeaturesNotOnlyColorHistogram() {
+        val brownRat = MutableList(40) { 0f }
+        brownRat[0] = 1f
+        brownRat[8] = 1f
+        brownRat[16] = 1f
+        val visuallyDifferentRat = brownRat.toMutableList().apply { this[24] = 1f }
+
+        assertNotNull(BoardRecognizer.matchUserVisualTemplateForTest(mapOf(1 to listOf(brownRat)), brownRat))
+        assertNull(
+            "A different spatial silhouette must not inherit the only trained rat level",
+            BoardRecognizer.matchUserVisualTemplateForTest(mapOf(1 to listOf(brownRat)), visuallyDifferentRat)
+        )
+    }
+
+    @Test fun ratTemplateMatcherRejectsAmbiguousClasses() {
+        val sample = MutableList(40) { 0f }
+        sample[0] = 1f
+        sample[8] = 1f
+        sample[16] = 1f
+        val result = BoardRecognizer.matchUserVisualTemplateForTest(
+            mapOf(1 to listOf(sample), 2 to listOf(sample.toList())),
+            sample
+        )
+        assertNull("Identical templates with different labels must remain unresolved", result)
+    }
+
 }

@@ -270,7 +270,7 @@ class GameAccessibilityService : AccessibilityService() {
             val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label)
             removeTrainingPrompt()
             Toast.makeText(this, if (ok) "Уровень сохранён. Продолжаю распознавание." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
-            if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.startAutoplay() }, 500L)
+            if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.resumeAfterTraining() }, 250L)
         }
 
         val box = LinearLayout(this).apply {
@@ -286,7 +286,7 @@ class GameAccessibilityService : AccessibilityService() {
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(Button(this).apply {
             text = "×"; isAllCaps = false; minWidth = dp(38)
-            setOnClickListener { removeTrainingPrompt() }
+            setOnClickListener { dismissTrainingPrompt() }
         })
         box.addView(header)
         box.addView(TextView(this).apply {
@@ -300,12 +300,14 @@ class GameAccessibilityService : AccessibilityService() {
             isHorizontalScrollBarEnabled = true
             addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая")
-        val xCenters = floatArrayOf(0.226f, 0.375f, 0.518f, 0.667f)
-        val yCenters = floatArrayOf(0.2295f, 0.2783f, 0.3271f, 0.3759f, 0.4248f)
+        val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая") + List(8) { "силуэт" }
+        // The bundled gameplay screenshot has the real evolution strip at the bottom:
+        // five sprites in each of two rows (levels 0..9). Higher levels are silhouettes.
+        val xCenters = floatArrayOf(0.16f, 0.30f, 0.45f, 0.59f, 0.74f)
+        val yCenters = floatArrayOf(0.738f, 0.790f)
         for (level in 0..16) {
-            val row = if (level < 16) level / 4 else 4
-            val col = if (level < 16) level % 4 else 0
+            val row = if (level < 10) level / 5 else 1
+            val col = if (level < 10) level % 5 else 4
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -317,10 +319,10 @@ class GameAccessibilityService : AccessibilityService() {
                 contentDescription = "Крыса уровня $level"
             }
             if (guide != null) {
-                val cx = if (level == 16) 0.226f else xCenters[col]
+                val cx = xCenters[col]
                 val cy = yCenters[row]
-                val cropW = (guide.width * 0.106f).toInt().coerceAtLeast(1)
-                val cropH = (guide.height * 0.03125f).toInt().coerceAtLeast(1)
+                val cropW = (guide.width * 0.12f).toInt().coerceAtLeast(1)
+                val cropH = (guide.height * 0.045f).toInt().coerceAtLeast(1)
                 val left = (guide.width * cx - cropW / 2f).toInt().coerceIn(0, guide.width - cropW)
                 val top = (guide.height * cy - cropH / 2f).toInt().coerceIn(0, guide.height - cropH)
                 image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
@@ -459,6 +461,11 @@ class GameAccessibilityService : AccessibilityService() {
         try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
             Toast.makeText(this, "Не удалось открыть память обучения", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun dismissTrainingPrompt() {
+        removeTrainingPrompt()
+        ScreenCaptureService.instance?.stopAutoplay("Обучение закрыто пользователем. Автоигра остановлена.")
     }
 
     private fun removeTrainingPrompt() {

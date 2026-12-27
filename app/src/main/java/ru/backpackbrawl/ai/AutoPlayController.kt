@@ -30,6 +30,8 @@ class AutoPlayController(
     private var expectedBoardAfterMove: BoardState? = null
     private var moveDeadline = 0L
     private var movesMade = 0
+    private var moveRetryCount = 0
+    private var lastMoveDirection: MoveDirection? = null
     private var lastProcessedFrameId = -1L
     private var foregroundDeadline = 0L
     private var targetGamePackage: String? = null
@@ -79,6 +81,8 @@ class AutoPlayController(
         waitingForMove = false
         waitingForTraining = false
         movesMade = 0
+        moveRetryCount = 0
+        lastMoveDirection = null
         expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
         gameForegroundSinceMs = 0L
@@ -206,19 +210,14 @@ class AutoPlayController(
             if (staleSinceMs == 0L) staleSinceMs = now
             stableFingerprint = emptyList()
             stableFrames = 0
-            if (now - staleSinceMs >= CAPTURE_RECOVERY_TIMEOUT_MS) {
-                stop("Захват экрана не восстановился за 10 секунд. Проверь системное уведомление захвата; автоигра остановлена.")
-            } else {
-                publishStatus("Кадр временно задержался. Жду восстановление захвата и продолжу без повторного нажатия Play…")
-            }
+            // Keep the session alive through temporary MediaProjection pauses.
+            publishStatus("Кадр временно задержался. Автоигра остаётся включённой и продолжит сама, когда захват восстановится…")
             return
         }
         staleSinceMs = 0L
         // Never count the same captured image several times just because the timer ticked.
         if (frameId <= lastProcessedFrameId) {
-            if (waitingForMove && System.currentTimeMillis() > moveDeadline) {
-                stop("Автоигра остановлена: после свайпа не получено подтверждённое изменение поля.")
-            }
+            if (waitingForMove && System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
             return
         }
         lastProcessedFrameId = frameId
@@ -234,9 +233,8 @@ class AutoPlayController(
 
         if (waitingForMove) {
             if (fingerprint == beforeFingerprint) {
-                if (System.currentTimeMillis() > moveDeadline) {
-                    stop("Автоигра остановлена: после свайпа поле не изменилось. Проверь координаты калибровки и правила игры.")
-                } else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
+                if (System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
+                else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
                 return
             }
             if (board.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
@@ -270,6 +268,8 @@ class AutoPlayController(
             }
             waitingForMove = false
             expectedBoardAfterMove = null
+            moveRetryCount = 0
+            lastMoveDirection = null
             publishStatus("Фактическое поле принято. Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
@@ -312,6 +312,8 @@ class AutoPlayController(
             plan.result.board.cells[index]?.let { index to it }
         }
         beforeFingerprint = fingerprint
+        moveRetryCount = 0
+        lastMoveDirection = plan.direction
         pendingMerges = mergeTargets
         expectedBoardAfterMove = plan.result.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
@@ -326,6 +328,24 @@ class AutoPlayController(
             .putString("autoplay_last_direction", plan.direction.name)
             .apply()
         publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
+    }
+
+    /** Retry a missed accessibility gesture once, then keep the session alive. */
+    private fun retryOrWaitForMove() {
+        if (moveRetryCount == 0) {
+            moveRetryCount = 1
+            val direction = lastMoveDirection
+            val accepted = direction != null && GameAccessibilityService.instance?.swipe(direction.name) == true
+            // After one retry, never spam the board. Wait for a new observed state.
+            moveDeadline = Long.MAX_VALUE
+            publishStatus(if (accepted)
+                "Игра не подтвердила первый свайп. Повторно отправил его один раз; продолжаю ждать поле без перезапуска автоигры."
+            else
+                "Свайп не подтвердился. Автоигра остаётся включённой и ждёт новые кадры; нажимать Play заново не нужно.")
+        } else {
+            moveDeadline = Long.MAX_VALUE
+            publishStatus("Жду фактического изменения поля. Сеанс автоигры сохранён; повторных свайпов вслепую не будет.")
+        }
     }
 
     private fun matchesExpectedTransition(

@@ -462,20 +462,35 @@ object BoardRecognizer {
             histogram[8 + (greenSamples[i] * 8 / 256).coerceIn(0,7)]++
             histogram[16 + (blueSamples[i] * 8 / 256).coerceIn(0,7)]++
         }
-        // A 4x4 spatial map describes where the sprite pixels are, independent of
-        // whether the tile behind them is light gray or the evolution strip is dark.
-        val spatial = ArrayList<Float>(16)
-        for (gy in 0..3) for (gx in 0..3) {
-            var local = 0f
-            var count = 0
-            for (dy in 0..1) for (dx in 0..1) {
-                val index = (gy * 2 + dy) * 8 + gx * 2 + dx
-                if (!useForeground || foreground[index]) {
-                    local += luminanceSamples[index]
-                    count++
-                }
+        // Build the shape descriptor inside the sprite's own bounding box.
+        // This makes recognition independent of where the rat sits in its cell:
+        // after a swipe it may be near another edge, but its normalized shape/color
+        // should remain comparable. Ignore isolated background pixels when possible.
+        var minX = 7; var maxX = 0; var minY = 7; var maxY = 0
+        if (useForeground) {
+            for (i in 0 until 64) if (foreground[i]) {
+                val px = i % 8; val py = i / 8
+                minX = minOf(minX, px); maxX = maxOf(maxX, px)
+                minY = minOf(minY, py); maxY = maxOf(maxY, py)
             }
-            spatial.add(if (count == 0) 0f else local / count)
+        } else {
+            minX = 0; maxX = 7; minY = 0; maxY = 7
+        }
+        val boxW = (maxX - minX + 1).coerceAtLeast(1)
+        val boxH = (maxY - minY + 1).coerceAtLeast(1)
+        val spatialSum = FloatArray(16)
+        val spatialCount = IntArray(16)
+        for (i in 0 until 64) {
+            if (useForeground && !foreground[i]) continue
+            val px = i % 8; val py = i / 8
+            val nx = (((px - minX).toFloat() / boxW) * 4f).toInt().coerceIn(0, 3)
+            val ny = (((py - minY).toFloat() / boxH) * 4f).toInt().coerceIn(0, 3)
+            val bin = ny * 4 + nx
+            spatialSum[bin] += luminanceSamples[i]
+            spatialCount[bin]++
+        }
+        val spatial = (0 until 16).map { bin ->
+            if (spatialCount[bin] == 0) 0f else spatialSum[bin] / spatialCount[bin]
         }
         val features = histogram.map { it / histogramCount } + spatial
         return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent)
@@ -530,11 +545,16 @@ object BoardRecognizer {
             colorDistance += (x - y) * (x - y) / (x + y + 0.0001f)
         }
         var shapeDistance = 0f
+        var shapeWeight = 0f
         for (i in 24 until 40) {
+            // Empty bins are common when a sprite is small; compare occupied
+            // normalized regions without over-penalizing a one-bin shift.
             val delta = a[i] - b[i]
             shapeDistance += delta * delta
+            shapeWeight += maxOf(a[i], b[i])
         }
-        return colorDistance + shapeDistance * 0.5f
+        val normalizedShapeDistance = shapeDistance / maxOf(0.35f, shapeWeight / 4f)
+        return colorDistance + normalizedShapeDistance * 0.22f
     }
 
     /**
@@ -622,11 +642,14 @@ object BoardRecognizer {
                     colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
                 }
                 var shapeDistance = 0f
+                var shapeWeight = 0f
                 for (i in 24 until 40) {
                     val delta = features[i] - template[i]
                     shapeDistance += delta * delta
+                    shapeWeight += maxOf(features[i], template[i])
                 }
-                colorDistance + shapeDistance * 0.5f
+                val normalizedShapeDistance = shapeDistance / maxOf(0.35f, shapeWeight / 4f)
+                colorDistance + normalizedShapeDistance * 0.22f
             }
             distances.minOrNull()?.let { level to it }
         }.sortedBy { it.second }

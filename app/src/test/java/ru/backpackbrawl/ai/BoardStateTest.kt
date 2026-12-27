@@ -273,4 +273,18 @@ class BoardStateTest {
         assertTrue(board.legalMoves().contains(plan!!.direction))
     }
 
+
+    @Test fun plannerSupportsRatLevelsBeyondTheClassic2048BitboardRange() {
+        val board = BoardState(listOf(
+            999, 999, null, null,
+            1000, 998, null, null,
+            null, null, null, null,
+            null, null, null, null
+        ))
+        val plan = MovePlanner.bestMove(board)
+        assertNotNull(plan)
+        assertTrue(board.legalMoves().contains(plan!!.direction))
+        assertTrue(plan.result.changed)
+    }
+
 }

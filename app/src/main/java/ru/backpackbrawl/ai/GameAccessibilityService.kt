@@ -300,6 +300,7 @@ class GameAccessibilityService : AccessibilityService() {
             isHorizontalScrollBarEnabled = true
             addView(levelsStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+        val ratNames = listOf("коричневая", "чёрная", "серая", "фиолетовая", "зелёная", "зелёная в панцире", "оранжевая", "красная в шапке", "золотистая")
         val xCenters = floatArrayOf(0.226f, 0.375f, 0.518f, 0.667f)
         val yCenters = floatArrayOf(0.2295f, 0.2783f, 0.3271f, 0.3759f, 0.4248f)
         for (level in 0..16) {
@@ -326,7 +327,7 @@ class GameAccessibilityService : AccessibilityService() {
             }
             card.addView(image, LinearLayout.LayoutParams(dp(62), dp(43)))
             card.addView(TextView(this).apply {
-                text = "Уровень $level"; textSize = 10f; setTextColor(0xFFFFFFFF.toInt())
+                text = if (level < ratNames.size) "$level • ${ratNames[level]}" else "Уровень $level"; textSize = 9f; setTextColor(0xFFFFFFFF.toInt())
                 gravity = Gravity.CENTER
             })
             card.setOnClickListener { save(level + 1) }
@@ -372,7 +373,7 @@ class GameAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(42)
+            y = dp(4)
         }
         try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
             Toast.makeText(this, "Не удалось показать панель выбора крысы", Toast.LENGTH_LONG).show()

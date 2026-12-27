@@ -144,6 +144,18 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 8)
         }
         root.addView(automaticLearning)
+        addButton(root, "СБРОСИТЬ ОБУЧЕНИЕ РАСПОЗНАВАНИЯ КРЫС") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Сбросить обучение?")
+                .setMessage("Будут удалены все сохранённые примеры внешнего вида крыс и уровней. После сброса бот начнёт распознавание заново и сохранит новые подтверждённые образцы. Разметка 16 клеток и настройки игры останутся.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сбросить") { _, _ ->
+                    val removed = BoardRecognizer.resetRatLearning(this)
+                    status.text = "Обучение распознавания крыс сброшено. Новые образцы будут сохраняться автоматически."
+                    toast("Сброшено. Разметка поля сохранена.")
+                }
+                .show()
+        }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
             val lastFrameAge = if (BoardRecognizer.latestCaptureAtMs > 0L)

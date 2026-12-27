@@ -596,7 +596,11 @@ class GameAccessibilityService : AccessibilityService() {
         if (!accepted) forwardingCalibrationTap = false
     }
 
-    fun swipe(direction: String, duration: Long = 320L): Boolean {
+    fun swipe(
+        direction: String,
+        duration: Long = 320L,
+        onResult: ((Boolean) -> Unit)? = null
+    ): Boolean {
         val raw = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).getString("grid_points", null) ?: return false
         val pts = raw.split(";").mapNotNull { s -> s.split(",").takeIf { it.size == 2 }?.let { it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } } } }
         if (pts.size != 16 || direction !in setOf("LEFT", "RIGHT", "UP", "DOWN")) return false
@@ -637,9 +641,11 @@ class GameAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 AiDiagnosticLog.add("СВАЙП Android: $direction завершён")
+                onResult?.invoke(true)
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 AiDiagnosticLog.add("СВАЙП Android: $direction отменён")
+                onResult?.invoke(false)
             }
         }, Handler(Looper.getMainLooper()))
     }

@@ -182,7 +182,7 @@ object MovePlanner {
             monotonicityPenalty += minOf(increasing, decreasing)
 
             for (value in packed) {
-                tileMassPenalty += kotlin.math.pow(value, SUM_POWER)
+                tileMassPenalty += Math.pow(value, SUM_POWER)
             }
         }
 

@@ -34,6 +34,7 @@ class AutoPlayController(
     private var foregroundDeadline = 0L
     private var targetGamePackage: String? = null
     private var gameForegroundSinceMs = 0L
+    private var staleSinceMs = 0L
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -81,6 +82,7 @@ class AutoPlayController(
         expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
         gameForegroundSinceMs = 0L
+        staleSinceMs = 0L
         foregroundDeadline = System.currentTimeMillis() + FOREGROUND_SWITCH_TIMEOUT_MS
         showRunningNotification()
         if (accessibility?.launchGameForAutoplay(selectedGamePackage) != true) {
@@ -99,6 +101,7 @@ class AutoPlayController(
         expectedBoardAfterMove = null
         targetGamePackage = null
         gameForegroundSinceMs = 0L
+        staleSinceMs = 0L
         hideRunningNotification()
         publishStatus(message)
     }
@@ -199,9 +202,18 @@ class AutoPlayController(
             return
         }
         if (frameAge > FRAME_STALE_MS) {
-            stop("Автоигра остановлена: захват экрана не присылает свежие кадры. Перезапусти захват.")
+            val now = System.currentTimeMillis()
+            if (staleSinceMs == 0L) staleSinceMs = now
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            if (now - staleSinceMs >= CAPTURE_RECOVERY_TIMEOUT_MS) {
+                stop("Захват экрана не восстановился за 10 секунд. Проверь системное уведомление захвата; автоигра остановлена.")
+            } else {
+                publishStatus("Кадр временно задержался. Жду восстановление захвата и продолжу без повторного нажатия Play…")
+            }
             return
         }
+        staleSinceMs = 0L
         // Never count the same captured image several times just because the timer ticked.
         if (frameId <= lastProcessedFrameId) {
             if (waitingForMove && System.currentTimeMillis() > moveDeadline) {
@@ -339,8 +351,9 @@ class AutoPlayController(
         private const val POLL_MS = 120L
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
-        private const val MOVE_TIMEOUT_MS = 6500L
-        private const val FRAME_STALE_MS = 1800L
+        private const val MOVE_TIMEOUT_MS = 12000L
+        private const val FRAME_STALE_MS = 3500L
+        private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
         private const val REQUIRED_STABLE_FRAMES = 2
         private const val MIN_LEVEL_CONFIDENCE = 0.25f
         private const val AUTO_CHANNEL = "brawl_autoplay"

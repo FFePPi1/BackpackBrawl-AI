@@ -397,6 +397,21 @@ class GameAccessibilityService : AccessibilityService() {
             textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
         }
         box.addView(title); box.addView(note)
+        box.addView(Button(this).apply {
+            text = "Сбросить всё обучение"; isAllCaps = false
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@GameAccessibilityService)
+                    .setTitle("Сбросить обучение крыс?")
+                    .setMessage("Удалятся старые образцы внешнего вида и сохранённые уровни. Калибровка 4×4 останется.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сбросить") { _, _ ->
+                        BoardRecognizer.resetRatLearning(this@GameAccessibilityService)
+                        removeTrainingPrompt()
+                        Toast.makeText(this@GameAccessibilityService, "Старая память обучения очищена", Toast.LENGTH_LONG).show()
+                    }
+                    .show()
+            }
+        })
         val counts = BoardRecognizer.userTemplateCounts(this)
         fun className(label: Int) = if (label == 0) "Пустая клетка" else "Крыса — уровень ${label - 1}"
         if (counts.isEmpty()) {

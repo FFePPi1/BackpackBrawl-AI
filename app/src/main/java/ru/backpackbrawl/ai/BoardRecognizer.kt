@@ -51,6 +51,8 @@ object BoardRecognizer {
         private set
     @Volatile var latestCaptureCount: Long = 0L
         private set
+    @Volatile var latestAnalysisDurationMs: Long = 0L
+        private set
     private val emptyCandidateFingerprints = LongArray(16)
     private val emptyCandidateFrames = IntArray(16)
     @Volatile var latestFingerprint: List<Long> = emptyList()
@@ -256,6 +258,7 @@ object BoardRecognizer {
         latestCaptureAtMs = System.currentTimeMillis()
         if (latestCaptureAtMs - lastAnalysisAtMs < MIN_ANALYSIS_INTERVAL_MS) return
         lastAnalysisAtMs = latestCaptureAtMs
+        val analysisStartedAtNs = System.nanoTime()
         latestCaptureWidth = image.width
         latestCaptureHeight = image.height
         latestCaptureError = "Кадр получен"
@@ -347,7 +350,9 @@ object BoardRecognizer {
         latestFrameAtMs = capturedAt
         // Publish the frame as one immutable snapshot so the controller never mixes data from adjacent frames.
         latestSnapshot = BoardSnapshot(observations, frameFingerprint, frameNumber, capturedAt)
+        latestAnalysisDurationMs = ((System.nanoTime() - analysisStartedAtNs) / 1_000_000L).coerceAtLeast(0L)
         prefs.edit().putLong("frames_seen", frameNumber)
+            .putLong("last_frame_analysis_ms", latestAnalysisDurationMs)
             .putInt("empty_cells", observations.count { it.kind == CellKind.EMPTY })
             .putInt("occupied_cells", observations.count { it.kind == CellKind.OCCUPIED })
             .putInt("unknown_cells", observations.count { it.kind == CellKind.UNKNOWN })

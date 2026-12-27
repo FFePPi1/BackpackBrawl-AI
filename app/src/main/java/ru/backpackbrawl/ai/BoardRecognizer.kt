@@ -264,18 +264,11 @@ object BoardRecognizer {
             }
         }
         val raw = prefs.getString("grid_points", null) ?: return
-        val enteredPoints = raw.split(";").mapNotNull { s ->
+        val pts = raw.split(";").mapNotNull { s ->
             s.split(",").takeIf { it.size == 2 }?.let {
                 it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } }
             }
         }
-        // Calibration taps may arrive in any order. Rebuild the logical 4x4
-        // matrix from screen geometry: four topmost points form row 1, etc.
-        // Sorting within each row guarantees stable row-major cell indices.
-        val pts = if (enteredPoints.size == 16) {
-            enteredPoints.sortedBy { it.second }.chunked(4)
-                .flatMap { row -> row.sortedBy { it.first } }
-        } else enteredPoints
         if (pts.size != 16) {
             latestCaptureError = "Кадр есть, но распознано точек: ${pts.size}/16. Повтори разметку и проверь сохранение."
             return

@@ -319,7 +319,7 @@ class GameAccessibilityService : AccessibilityService() {
                 val cx = if (level == 16) 0.226f else xCenters[col]
                 val cy = yCenters[row]
                 val cropW = (guide.width * 0.106f).toInt().coerceAtLeast(1)
-                val cropH = (guide.height * 0.0625f).toInt().coerceAtLeast(1)
+                val cropH = (guide.height * 0.03125f).toInt().coerceAtLeast(1)
                 val left = (guide.width * cx - cropW / 2f).toInt().coerceIn(0, guide.width - cropW)
                 val top = (guide.height * cy - cropH / 2f).toInt().coerceIn(0, guide.height - cropH)
                 image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))

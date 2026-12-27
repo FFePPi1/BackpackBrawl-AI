@@ -11,6 +11,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -271,31 +273,25 @@ class GameAccessibilityService : AccessibilityService() {
             text = "Ряд — горизонталь (сверху вниз нумерация 1–4). Столбец — вертикаль (слева направо 1–4). Спрашиваю только потому, что эту клетку пока не удалось уверенно распознать."
             textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
         }
-        fun option(label: String, kind: Int) = Button(this).apply {
-            text = label; isAllCaps = false
-            setOnClickListener {
-                val ok = BoardRecognizer.saveUserVisualTemplate(this@GameAccessibilityService, target.index, kind)
-                removeTrainingPrompt()
-                Toast.makeText(this@GameAccessibilityService,
-                    if (ok) "Образец сохранён. Продолжаю распознавание." else "Не удалось сохранить образец — дождись нового кадра.",
-                    Toast.LENGTH_LONG).show()
-                if (ok) Handler(Looper.getMainLooper()).postDelayed({
-                    ScreenCaptureService.instance?.startAutoplay()
-                }, 500L)
-            }
+        fun save(label: Int) {
+            val ok = BoardRecognizer.saveUserVisualTemplate(this, target.index, label)
+            removeTrainingPrompt()
+            Toast.makeText(this, if (ok) "Образец сохранён. Проверяю поле дальше." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
+            if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.startAutoplay() }, 500L)
         }
         box.addView(title); box.addView(hint)
-        box.addView(option("0 — Пустая клетка", 0))
-        box.addView(option("1 — Крыса, уровень 0", 1))
-        box.addView(option("2 — Крыса, уровень 1", 2))
-        box.addView(option("3 — Крыса, уровень 2", 3))
-        box.addView(option("4 — Крыса, уровень 3", 4))
-        box.addView(option("5 — Крыса, уровень 4", 5))
+        box.addView(Button(this).apply { text = "Пустая клетка"; isAllCaps = false; setOnClickListener { save(0) } })
+        val levelInput = EditText(this).apply { hint = "Уровень крысы: 0, 1, 2, 3…"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 16f }
+        box.addView(levelInput)
+        box.addView(Button(this).apply {
+            text = "Сохранить уровень крысы"; isAllCaps = false
+            setOnClickListener { val level = levelInput.text.toString().toIntOrNull(); if (level == null || level !in 0..999) levelInput.error = "Введи уровень от 0 до 999" else save(level + 1) }
+        })
         box.addView(Button(this).apply { text = "Пропустить"; isAllCaps = false; setOnClickListener { removeTrainingPrompt() } })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(90) }
+            type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(90); dimAmount = 0.18f }
         try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
             Toast.makeText(this, "Не удалось показать окно обучения", Toast.LENGTH_LONG).show()
         }
@@ -321,7 +317,7 @@ class GameAccessibilityService : AccessibilityService() {
         }
         box.addView(title); box.addView(note)
         val counts = BoardRecognizer.userTemplateCounts(this)
-        val names = mapOf(0 to "Пустая клетка", 1 to "Крыса — уровень 0", 2 to "Крыса — уровень 1", 3 to "Крыса — уровень 2", 4 to "Крыса — уровень 3", 5 to "Крыса — уровень 4")
+        fun className(label: Int) = if (label == 0) "Пустая клетка" else "Крыса — уровень ${label - 1}"
         if (counts.isEmpty()) {
             box.addView(TextView(this).apply {
                 text = "Сохранённых пользовательских образцов пока нет."
@@ -330,7 +326,7 @@ class GameAccessibilityService : AccessibilityService() {
         } else {
             for ((label, count) in counts.toSortedMap()) {
                 box.addView(TextView(this).apply {
-                    text = "${names[label]} — образцов: $count"
+                    text = "${className(label)} — образцов: $count"
                     textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
                 })
                 for (sampleIndex in 0 until count) {

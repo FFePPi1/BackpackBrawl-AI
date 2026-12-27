@@ -288,13 +288,13 @@ class GameAccessibilityService : AccessibilityService() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             setBackgroundColor(0xF0222932.toInt())
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val title = TextView(this).apply {
             text = "Уточни крысу • клетка ${target.index + 1}  (ряд ${target.index / 4 + 1}, столбец ${target.index % 4 + 1})"
-            textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
+            textSize = 12f; setTextColor(0xFFFFFFFF.toInt())
         }
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(Button(this).apply {
@@ -304,7 +304,7 @@ class GameAccessibilityService : AccessibilityService() {
         box.addView(header)
         box.addView(TextView(this).apply {
             text = "Выбери точную стадию 0–16. Листай по горизонтали; игровое поле остаётся открытым.\\nРяд — горизонталь сверху вниз; столбец — вертикаль слева направо."
-            textSize = 11f; setTextColor(0xFFE0E0E0.toInt())
+            textSize = 10f; setTextColor(0xFFE0E0E0.toInt())
         })
 
         // Exact full progression screenshot supplied by the user and stored in app assets.
@@ -341,7 +341,7 @@ class GameAccessibilityService : AccessibilityService() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(3), dp(4), dp(3))
+                setPadding(dp(3), dp(2), dp(3), dp(2))
                 setBackgroundColor(if (level == 0) 0xFF394653.toInt() else 0xFF303943.toInt())
             }
             val image = ImageView(this).apply {
@@ -367,20 +367,20 @@ class GameAccessibilityService : AccessibilityService() {
                 image.contentDescription = "Изображение крысы уровня $level не загрузилось"
                 image.setBackgroundColor(0xFF5A6068.toInt())
             }
-            card.addView(image, LinearLayout.LayoutParams(dp(58), dp(40)))
+            card.addView(image, LinearLayout.LayoutParams(dp(52), dp(30)))
             card.addView(TextView(this).apply {
                 text = "$level • ${ratNames[level]}"
-                textSize = 9f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
+                textSize = 8f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
             })
             card.setOnClickListener { save(level + 1) }
-            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(68), dp(64)).apply { marginEnd = dp(3) })
+            levelsStrip.addView(card, LinearLayout.LayoutParams(dp(60), dp(54)).apply { marginEnd = dp(3) })
         }
         guide?.recycle()
-        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68)))
+        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(Button(this).apply {
             text = "Пустая клетка"; isAllCaps = false
-            minHeight = dp(36); minimumHeight = dp(36); minWidth = dp(0)
+            minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { save(0) }
         })
@@ -420,7 +420,7 @@ class GameAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(4)
+            y = dp(2)
         }
         try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
             Toast.makeText(this, "Не удалось показать панель выбора крысы", Toast.LENGTH_LONG).show()

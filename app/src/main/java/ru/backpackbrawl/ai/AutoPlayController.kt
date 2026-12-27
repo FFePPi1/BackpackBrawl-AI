@@ -243,13 +243,16 @@ class AutoPlayController(
                 else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
                 return
             }
-            if (board.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
+            // A rat whose level is temporarily unknown is still a known occupied cell.
+            // Keep it as a non-merging blocker and continue planning from the fresh frame.
+            // Only a cell whose occupancy itself is unknown requires clarification.
+            if (board.any { it.kind == CellKind.UNKNOWN }) {
                 val shown = GameAccessibilityService.instance?.showTrainingPrompt() == true
                 waitingForTraining = shown
                 publishStatus(if (shown)
-                    "После свайпа появилась новая крыса без уровня. Выбери её уровень в панели сверху."
+                    "Не удалось определить, пустая ли одна из клеток. Уточни только эту клетку — затем автоигра продолжит."
                 else
-                    "Новая крыса пока не распознана, но панель уточнения не открылась. Автоигра продолжает проверять кадры и повторит запрос автоматически.")
+                    "Одна клетка пока не распознана. Повторно проверяю свежие кадры; автоигра не требует повторного запуска.")
                 return
             }
             val expected = expectedBoardAfterMove
@@ -382,13 +385,15 @@ class AutoPlayController(
     ): Boolean = MoveTransitionVerifier.matches(expected, observed, mergeIndices, MIN_LEVEL_CONFIDENCE)
 
     private fun decode(board: List<CellObservation>): BoardState? {
-        if (board.size != 16 || board.any {
-                it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && (it.level == null || it.confidence < MIN_LEVEL_CONFIDENCE))
-            }) return null
-        return BoardState(board.map {
-            when (it.kind) {
+        if (board.size != 16 || board.any { it.kind == CellKind.UNKNOWN }) return null
+        return BoardState(board.map { cell ->
+            when (cell.kind) {
                 CellKind.EMPTY -> null
-                CellKind.OCCUPIED -> it.level
+                CellKind.OCCUPIED -> {
+                    val level = cell.level
+                    if (level != null && cell.confidence >= MIN_LEVEL_CONFIDENCE) level
+                    else UNKNOWN_RAT_TOKEN_BASE - cell.index
+                }
                 CellKind.UNKNOWN -> null
             }
         })
@@ -403,6 +408,7 @@ class AutoPlayController(
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
         private const val REQUIRED_STABLE_FRAMES = 2
         private const val MIN_LEVEL_CONFIDENCE = 0.25f
+        private const val UNKNOWN_RAT_TOKEN_BASE = -10_000
         private const val AUTO_CHANNEL = "brawl_autoplay"
         private const val AUTO_NOTIFICATION = 42
         private const val STOP_REQUEST = 4201

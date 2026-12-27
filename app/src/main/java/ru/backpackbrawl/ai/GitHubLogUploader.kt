@@ -33,7 +33,16 @@ object GitHubLogUploader {
     private val main = Handler(Looper.getMainLooper())
 
     fun uploadOrConfigure(context: Context, rawLog: String) {
-        val log = sanitize(rawLog).takeLast(250_000)
+        val crashFile = java.io.File(context.applicationContext.filesDir, "last_crash.txt")
+        val crashReport = try { if (crashFile.exists()) crashFile.readText(Charsets.UTF_8) else "" } catch (_: Exception) { "" }
+        val combined = buildString {
+            if (rawLog.isNotBlank()) append(rawLog)
+            if (crashReport.isNotBlank()) {
+                append("\\n\\n===== ПОСЛЕДНИЙ АВАРИЙНЫЙ ОТЧЁТ =====\\n")
+                append(crashReport)
+            }
+        }
+        val log = sanitize(combined).takeLast(250_000)
         if (log.isBlank()) {
             Toast.makeText(context, "Журнал пуст — сначала запусти автоигру", Toast.LENGTH_LONG).show()
             return
@@ -97,8 +106,9 @@ object GitHubLogUploader {
                     if (result.first == 401 || result.first == 403) clearToken(context)
                     throw IllegalStateException("GitHub PUT HTTP ${result.first}: ${errorMessage(result.second)}")
                 }
+                try { java.io.File(context.filesDir, "last_crash.txt").delete() } catch (_: Exception) {}
                 main.post {
-                    Toast.makeText(context, "Лог отправлен в GitHub: $REPO/лог.txt", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Лог и аварийный отчёт отправлены в GitHub: $REPO/лог.txt", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 main.post {

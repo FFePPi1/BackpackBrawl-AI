@@ -649,10 +649,12 @@ object BoardRecognizer {
         for (shiftY in -1..1) for (shiftX in -1..1) {
             var shapeDistance = 0f
             var shapeWeight = 0f
-            for (y in 0..3) for (x in 0..3) {
-                val source = a[24 + y * 4 + x]
-                val otherX = x + shiftX
-                val otherY = y + shiftY
+            // Include the translated template's spill outside the 4x4 grid;
+            // otherwise a shift toward an edge could hide unmatched silhouette bins.
+            for (y in -1..4) for (x in -1..4) {
+                val source = if (x in 0..3 && y in 0..3) a[24 + y * 4 + x] else 0f
+                val otherX = x - shiftX
+                val otherY = y - shiftY
                 val target = if (otherX in 0..3 && otherY in 0..3) {
                     b[24 + otherY * 4 + otherX]
                 } else 0f

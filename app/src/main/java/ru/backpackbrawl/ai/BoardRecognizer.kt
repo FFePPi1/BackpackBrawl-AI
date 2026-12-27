@@ -177,7 +177,7 @@ object BoardRecognizer {
             (prefs.getString("user_visual_templates_$label", "") ?: "").split("|")
                 .filter { it.isNotBlank() }.mapNotNull { sample ->
                     val values = sample.split(",").mapNotNull { it.toFloatOrNull() }
-                    if (values.size != 40) null else label to featureDistance(features, values)
+                    if (values.size != 40) null else label to visualColorDistance(features, values)
                 }
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
@@ -462,35 +462,21 @@ object BoardRecognizer {
             histogram[8 + (greenSamples[i] * 8 / 256).coerceIn(0,7)]++
             histogram[16 + (blueSamples[i] * 8 / 256).coerceIn(0,7)]++
         }
-        // Build the shape descriptor inside the sprite's own bounding box.
-        // This makes recognition independent of where the rat sits in its cell:
-        // after a swipe it may be near another edge, but its normalized shape/color
-        // should remain comparable. Ignore isolated background pixels when possible.
-        var minX = 7; var maxX = 0; var minY = 7; var maxY = 0
-        if (useForeground) {
-            for (i in 0 until 64) if (foreground[i]) {
-                val px = i % 8; val py = i / 8
-                minX = minOf(minX, px); maxX = maxOf(maxX, px)
-                minY = minOf(minY, py); maxY = maxOf(maxY, py)
+        // Keep a spatial descriptor for diagnostics, but visual identity matching
+        // below uses the position-independent color histogram. A rat can move anywhere
+        // inside its tile after a swipe without becoming a new class.
+        val spatial = ArrayList<Float>(16)
+        for (gy in 0..3) for (gx in 0..3) {
+            var local = 0f
+            var count = 0
+            for (dy in 0..1) for (dx in 0..1) {
+                val index = (gy * 2 + dy) * 8 + gx * 2 + dx
+                if (!useForeground || foreground[index]) {
+                    local += luminanceSamples[index]
+                    count++
+                }
             }
-        } else {
-            minX = 0; maxX = 7; minY = 0; maxY = 7
-        }
-        val boxW = (maxX - minX + 1).coerceAtLeast(1)
-        val boxH = (maxY - minY + 1).coerceAtLeast(1)
-        val spatialSum = FloatArray(16)
-        val spatialCount = IntArray(16)
-        for (i in 0 until 64) {
-            if (useForeground && !foreground[i]) continue
-            val px = i % 8; val py = i / 8
-            val nx = (((px - minX).toFloat() / boxW) * 4f).toInt().coerceIn(0, 3)
-            val ny = (((py - minY).toFloat() / boxH) * 4f).toInt().coerceIn(0, 3)
-            val bin = ny * 4 + nx
-            spatialSum[bin] += luminanceSamples[i]
-            spatialCount[bin]++
-        }
-        val spatial = (0 until 16).map { bin ->
-            if (spatialCount[bin] == 0) 0f else spatialSum[bin] / spatialCount[bin]
+            spatial.add(if (count == 0) 0f else local / count)
         }
         val features = histogram.map { it / histogramCount } + spatial
         return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent)
@@ -535,6 +521,16 @@ object BoardRecognizer {
             )
             else -> Sample(CellKind.UNKNOWN, fingerprint(CellKind.UNKNOWN, sample.features), 0f, sample.features)
         }
+    }
+
+    private fun visualColorDistance(a: List<Float>, b: List<Float>): Float {
+        if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
+        var distance = 0f
+        for (i in 0 until 24) {
+            val x = a[i]; val y = b[i]
+            distance += (x - y) * (x - y) / (x + y + 0.0001f)
+        }
+        return distance
     }
 
     private fun featureDistance(a: List<Float>, b: List<Float>): Float {
@@ -641,15 +637,9 @@ object BoardRecognizer {
                     val a = features[i]; val b = template[i]
                     colorDistance += (a - b) * (a - b) / (a + b + 0.0001f)
                 }
-                var shapeDistance = 0f
-                var shapeWeight = 0f
-                for (i in 24 until 40) {
-                    val delta = features[i] - template[i]
-                    shapeDistance += delta * delta
-                    shapeWeight += maxOf(features[i], template[i])
-                }
-                val normalizedShapeDistance = shapeDistance / maxOf(0.35f, shapeWeight / 4f)
-                colorDistance + normalizedShapeDistance * 0.22f
+                // The sprite's position within a cell is not part of its identity.
+                // Match by normalized foreground color histogram, not fixed tile coordinates.
+                colorDistance
             }
             distances.minOrNull()?.let { level to it }
         }.sortedBy { it.second }

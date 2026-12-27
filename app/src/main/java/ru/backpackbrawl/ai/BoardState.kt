@@ -60,8 +60,8 @@ object MovePlanner {
      * Chance locations are sampled evenly when a board has many empty cells to keep
      * the search responsive on a phone. A transposition table avoids repeated states.
      */
-    fun bestMove(board: BoardState): PlannedMove? {
-        val legal = board.legalMoves()
+    fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
+        val legal = board.legalMoves().filterNot { it in excludedDirections }
         if (legal.isEmpty()) return null
         val depth = if (board.emptyCount() <= 2) 4 else 3
         val cache = HashMap<SearchKey, Double>()
@@ -175,7 +175,7 @@ object MovePlanner {
     }
 
     private const val BASE_RAT_LEVEL = 0
-    private const val MAX_CHANCE_CELLS = 8
+    private const val MAX_CHANCE_CELLS = 4
     private const val MERGE_REWARD = 1_200.0
     private const val EMPTY_REWARD = 2_500.0
     private const val MAX_LEVEL_REWARD = 180.0

@@ -264,7 +264,7 @@ class GameAccessibilityService : AccessibilityService() {
             setBackgroundColor(0xF0222932.toInt())
         }
         val title = TextView(this).apply {
-            text = "Помоги ИИ запомнить клетку №${target.index + 1} из 16"
+            text = "Помоги ИИ запомнить клетку №${target.index + 1} из 16 (ряд ${target.index / 4 + 1}, столбец ${target.index % 4 + 1})"
             textSize = 15f; setTextColor(0xFFFFFFFF.toInt())
         }
         val hint = TextView(this).apply {
@@ -283,8 +283,11 @@ class GameAccessibilityService : AccessibilityService() {
         }
         box.addView(title); box.addView(hint)
         box.addView(option("0 — Пустая клетка", 0))
-        box.addView(option("1 — Коричневая крыса (базовый уровень)", 1))
-        box.addView(option("2 — Серая крыса (следующий уровень)", 2))
+        box.addView(option("1 — Крыса, уровень 0", 1))
+        box.addView(option("2 — Крыса, уровень 1", 2))
+        box.addView(option("3 — Крыса, уровень 2", 3))
+        box.addView(option("4 — Крыса, уровень 3", 4))
+        box.addView(option("5 — Крыса, уровень 4", 5))
         box.addView(Button(this).apply { text = "Пропустить"; isAllCaps = false; setOnClickListener { removeTrainingPrompt() } })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

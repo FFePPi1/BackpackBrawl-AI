@@ -146,6 +146,17 @@ object BoardRecognizer {
         }.filterValues { it > 0 }
     }
 
+    fun deleteUserTemplate(context: Context, label: Int, sampleIndex: Int): Boolean {
+        if (label !in 0..5 || sampleIndex < 0) return false
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val key = "user_visual_templates_$label"
+        val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
+        if (sampleIndex !in samples.indices) return false
+        samples.removeAt(sampleIndex)
+        prefs.edit().putString(key, samples.joinToString("|")).apply()
+        return true
+    }
+
     fun deleteUserTemplates(context: Context, label: Int): Boolean {
         if (label !in 0..5) return false
         context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
@@ -164,7 +175,7 @@ object BoardRecognizer {
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.drop(1).firstOrNull { it.first != best.first }
-        if (best.second > 0.20f || (second != null && second.second - best.second < 0.025f)) return null
+        if (best.second > 0.34f || (second != null && second.second - best.second < 0.035f)) return null
         return best.first to best.second
     }
 

@@ -157,6 +157,7 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
+        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null

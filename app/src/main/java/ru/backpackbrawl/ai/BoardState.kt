@@ -308,4 +308,34 @@ internal object MoveTransitionVerifier {
         }
         return true
     }
+
+    /**
+     * Detects a swipe that produced only the game's random spawn while every
+     * pre-existing rat stayed in the same cell at the same level. Such a frame
+     * change is NOT proof that the requested direction moved the board.
+     */
+    fun isSpawnOnlyTransition(
+        before: BoardState,
+        observed: List<CellObservation>
+    ): Boolean {
+        if (observed.size != 16 || observed.any { it.kind == CellKind.UNKNOWN }) return false
+        if (observed.indices.any { observed[it].index != it }) return false
+
+        var spawned = 0
+        for (index in 0 until 16) {
+            val previousLevel = before.cells[index]
+            val current = observed[index]
+            if (previousLevel != null) {
+                if (current.kind != CellKind.OCCUPIED || current.level != previousLevel) return false
+            } else {
+                when (current.kind) {
+                    CellKind.EMPTY -> Unit
+                    CellKind.OCCUPIED -> spawned++
+                    CellKind.UNKNOWN -> return false
+                }
+            }
+        }
+        // Spawn level is unrestricted: new rats can depend on the current board's maximum.
+        return spawned == 1
+    }
 }

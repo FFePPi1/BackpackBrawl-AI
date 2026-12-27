@@ -32,6 +32,8 @@ class AutoPlayController(
     private var movesMade = 0
     private var moveRetryCount = 0
     private var lastMoveDirection: MoveDirection? = null
+    private var rejectedBoardFingerprint: List<Long> = emptyList()
+    private val rejectedDirections = linkedSetOf<MoveDirection>()
     private var lastProcessedFrameId = -1L
     private var foregroundDeadline = 0L
     private var targetGamePackage: String? = null
@@ -89,6 +91,8 @@ class AutoPlayController(
         movesMade = 0
         moveRetryCount = 0
         lastMoveDirection = null
+        rejectedBoardFingerprint = emptyList()
+        rejectedDirections.clear()
         expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
         gameForegroundSinceMs = 0L
@@ -206,6 +210,10 @@ class AutoPlayController(
         val board = snapshot.board
         val fingerprint = snapshot.fingerprint
         val frameId = snapshot.frameId
+        if (rejectedBoardFingerprint.isNotEmpty() && rejectedBoardFingerprint != fingerprint) {
+            rejectedBoardFingerprint = emptyList()
+            rejectedDirections.clear()
+        }
         val frameAge = System.currentTimeMillis() - snapshot.capturedAtMs
         if (board.size != 16 || fingerprint.size != 16 || frameId <= 0L) {
             publishStatus("Автоигра: ожидаю кадр с полем 4×4.")
@@ -312,9 +320,9 @@ class AutoPlayController(
             return
         }
 
-        val plan = AiEngine(appContext).chooseMove(decoded)
+        val plan = AiEngine(appContext).chooseMove(decoded, rejectedDirections.toSet())
         if (plan == null) {
-            stop("Ходов нет: проверены все четыре направления. Поле может быть заполнено — это само по себе не считается поражением.")
+            stop(if (decoded.legalMoves().isEmpty()) "Ходов нет: проверены все четыре направления. Поле может быть заполнено — это само по себе не считается поражением." else "Ни одно из оставшихся направлений не изменило поле. Не отправляю повторный бесполезный свайп; проверь распознавание клеток и калибровку.")
             return
         }
         val service = GameAccessibilityService.instance
@@ -350,22 +358,16 @@ class AutoPlayController(
         publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
     }
 
-    /** Retry a missed gesture once; if the board still did not change, re-read and re-plan. */
+    /** Never repeat a direction that left the same board unchanged. Re-plan from the live frame. */
     private fun retryOrWaitForMove() {
-        if (moveRetryCount == 0) {
-            moveRetryCount = 1
-            val direction = lastMoveDirection
-            val accepted = direction != null && GameAccessibilityService.instance?.swipe(direction.name) == true
-            moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
-            publishStatus(if (accepted)
-                "Свайп не изменил поле с первого раза. Повторно отправил его; проверяю результат ещё раз."
-            else
-                "Android пока не принял свайп. Не останавливаю сеанс — через несколько секунд заново проверю поле.")
-            return
+        val direction = lastMoveDirection
+        if (direction != null) {
+            if (rejectedBoardFingerprint != beforeFingerprint) {
+                rejectedBoardFingerprint = beforeFingerprint
+                rejectedDirections.clear()
+            }
+            rejectedDirections.add(direction)
         }
-
-        // Do not wait forever on a stale/unchanged board. Drop the pending action,
-        // reprocess the latest frame and let the planner choose from observed state.
         waitingForMove = false
         expectedBoardAfterMove = null
         pendingMerges = emptyList()
@@ -374,7 +376,10 @@ class AutoPlayController(
         stableFingerprint = emptyList()
         stableFrames = 0
         lastProcessedFrameId = (BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId) - 1L
-        publishStatus("Поле не подтвердило ход. Перечитываю текущее состояние и пересчитываю направление без перезапуска автоигры.")
+        publishStatus(if (direction != null)
+            "Направление " + direction.name + " не изменило поле — исключил его для этой расстановки. Немедленно пересчитываю остальные ходы."
+        else
+            "Поле не подтвердило ход. Перечитываю его и пересчитываю направление без повторного свайпа.")
     }
 
     private fun matchesExpectedTransition(

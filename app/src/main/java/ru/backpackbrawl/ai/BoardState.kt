@@ -52,174 +52,164 @@ data class MoveResult(val board: BoardState, val changed: Boolean, val merges: I
 data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val score: Long)
 
 object MovePlanner {
-    /**
-     * Bounded Expectimax. Every root direction gets its own equal search budget,
-     * so one expensive branch cannot monopolize the Android worker or starve
-     * the remaining directions. The live controller re-reads the board after
-     * every swipe, so a fast, bounded estimate is safer than an unbounded search.
-     */
+    /** Full Expectimax over every legal swipe and every possible empty-cell spawn. */
     fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
         val legal = board.legalMoves().filterNot { it in excludedDirections }
         if (legal.isEmpty()) return null
-
         val depthLimit = if (board.emptyCount() <= 3) CROWD_DEPTH else NORMAL_DEPTH
-        return legal.mapNotNull { direction ->
+        val cache = HashMap<SearchKey, Double>(4096)
+        var bestPlan: PlannedMove? = null
+        for (direction in legal) {
             val result = board.move(direction)
-            if (!result.changed) return@mapNotNull null
-
-            // Per-direction budget guarantees fair comparison and a hard upper
-            // bound on total search work (at most four times these limits).
-            val budget = SearchBudget(MAX_NODES_PER_DIRECTION, SEARCH_TIME_MS)
-            val cache = HashMap<SearchKey, Double>()
-            val future = chanceValue(result.board, 1, depthLimit, cache, budget)
-            val score = future + result.merges.toDouble() * MERGE_REWARD
-            PlannedMove(direction, result, score.toLong())
-        }.maxByOrNull { it.score }
-    }
-
-    private data class SearchKey(val cells: List<Int?>, val depth: Int)
-
-    private class SearchBudget(maxNodes: Int, timeMs: Long) {
-        private var remainingNodes = maxNodes
-        private val deadlineNanos = System.nanoTime() + timeMs * 1_000_000L
-
-        fun enter(): Boolean {
-            if (remainingNodes <= 0 || System.nanoTime() >= deadlineNanos) return false
-            remainingNodes--
-            return true
+            if (!result.changed) continue
+            val future = chanceValue(toSearchCells(result.board), 1, depthLimit, cache)
+            val plan = PlannedMove(direction, result, (future + result.merges * MERGE_REWARD).toLong())
+            if (bestPlan == null || plan.score > bestPlan.score) bestPlan = plan
         }
-
-        fun expired(): Boolean = remainingNodes <= 0 || System.nanoTime() >= deadlineNanos
+        return bestPlan
     }
 
-    private fun chanceValue(
-        board: BoardState,
-        depth: Int,
-        depthLimit: Int,
-        cache: MutableMap<SearchKey, Double>,
-        budget: SearchBudget
-    ): Double {
-        if (depth > depthLimit || !budget.enter()) return evaluate(board)
+    private class SearchKey(cells: IntArray, private val depth: Int, private val chance: Boolean) {
+        private val state = cells.copyOf()
+        private val hash = 31 * (31 * state.contentHashCode() + depth) + chance.hashCode()
+        override fun hashCode(): Int = hash
+        override fun equals(other: Any?): Boolean =
+            other is SearchKey && depth == other.depth && chance == other.chance && state.contentEquals(other.state)
+    }
 
-        val key = SearchKey(board.cells, depth)
+    private data class SearchMove(val cells: IntArray, val merges: Int, val changed: Boolean)
+    private fun toSearchCells(board: BoardState) = IntArray(16) { board.cells[it] ?: EMPTY }
+
+    private fun move(cells: IntArray, direction: MoveDirection): SearchMove {
+        val output = IntArray(16) { EMPTY }
+        var merges = 0
+        for (line in 0 until 4) {
+            var write = 0
+            var pending = EMPTY
+            for (offset in 0 until 4) {
+                val source = when (direction) {
+                    MoveDirection.LEFT -> line * 4 + offset
+                    MoveDirection.RIGHT -> line * 4 + 3 - offset
+                    MoveDirection.UP -> offset * 4 + line
+                    MoveDirection.DOWN -> (3 - offset) * 4 + line
+                }
+                val value = cells[source]
+                if (value == EMPTY) continue
+                if (pending == EMPTY) {
+                    pending = value
+                    continue
+                }
+                val destination = when (direction) {
+                    MoveDirection.LEFT -> line * 4 + write
+                    MoveDirection.RIGHT -> line * 4 + 3 - write
+                    MoveDirection.UP -> write * 4 + line
+                    MoveDirection.DOWN -> (3 - write) * 4 + line
+                }
+                if (pending == value) {
+                    output[destination] = value + 1
+                    pending = EMPTY
+                    merges++
+                } else {
+                    output[destination] = pending
+                    pending = value
+                }
+                write++
+            }
+            if (pending != EMPTY) {
+                val destination = when (direction) {
+                    MoveDirection.LEFT -> line * 4 + write
+                    MoveDirection.RIGHT -> line * 4 + 3 - write
+                    MoveDirection.UP -> write * 4 + line
+                    MoveDirection.DOWN -> (3 - write) * 4 + line
+                }
+                output[destination] = pending
+            }
+        }
+        return SearchMove(output, merges, !output.contentEquals(cells))
+    }
+
+    private fun chanceValue(cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>): Double {
+        if (depth > depthLimit) return evaluate(cells)
+        val key = SearchKey(cells, depth, true)
         cache[key]?.let { return it }
-
-        val empty = board.cells.indices.filter { board.cells[it] == null }
-        if (empty.isEmpty()) return bestValue(board, depth, depthLimit, cache, budget)
-
+        var emptyCount = 0
+        for (value in cells) if (value == EMPTY) emptyCount++
+        if (emptyCount == 0) {
+            val value = bestValue(cells, depth, depthLimit, cache)
+            cache[key] = value
+            return value
+        }
         var total = 0.0
-        var processed = 0
-        for (index in empty) {
-            val spawned = board.cells.toMutableList()
-            spawned[index] = BASE_RAT_LEVEL
-            total += bestValue(BoardState(spawned), depth, depthLimit, cache, budget)
-            processed++
-            if (budget.expired()) break
+        for (index in cells.indices) {
+            if (cells[index] == EMPTY) {
+                val spawned = cells.copyOf()
+                spawned[index] = BASE_RAT_LEVEL
+                total += bestValue(spawned, depth, depthLimit, cache)
+            }
         }
-
-        // If the budget expires partway through a chance node, use the current
-        // board evaluation for unvisited spawn locations rather than blocking
-        // until every branch has been expanded.
-        if (processed < empty.size) {
-            total += evaluate(board) * (empty.size - processed)
-        }
-        val value = total / empty.size
+        val value = total / emptyCount
         cache[key] = value
         return value
     }
 
-    private fun bestValue(
-        board: BoardState,
-        depth: Int,
-        depthLimit: Int,
-        cache: MutableMap<SearchKey, Double>,
-        budget: SearchBudget
-    ): Double {
-        if (depth > depthLimit || !budget.enter()) return evaluate(board)
-
+    private fun bestValue(cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>): Double {
+        if (depth > depthLimit) return evaluate(cells)
+        val key = SearchKey(cells, depth, false)
+        cache[key]?.let { return it }
         var best = Double.NEGATIVE_INFINITY
         for (direction in MoveDirection.values()) {
-            if (budget.expired()) break
-            val result = board.move(direction)
+            val result = move(cells, direction)
             if (!result.changed) continue
-            val value = chanceValue(
-                result.board,
-                depth + 1,
-                depthLimit,
-                cache,
-                budget
-            ) + result.merges.toDouble() * MERGE_REWARD
+            val value = chanceValue(result.cells, depth + 1, depthLimit, cache) + result.merges * MERGE_REWARD
             if (value > best) best = value
         }
-
-        return if (best == Double.NEGATIVE_INFINITY) {
-            if (budget.expired()) evaluate(board) else evaluate(board) - DEAD_END_PENALTY
-        } else {
-            best
-        }
+        val value = if (best == Double.NEGATIVE_INFINITY) evaluate(cells) - DEAD_END_PENALTY else best
+        cache[key] = value
+        return value
     }
 
-    /**
-     * Row/column heuristic inspired by nneonneo's solver:
-     * free cells and merge runs are rewarded, while disorder and excessive
-     * unmerged tile mass are penalized. Levels are normalized to 0..15 so the
-     * evaluator remains numerically stable even when rat levels exceed 15 or 999.
-     */
-    private fun evaluate(board: BoardState): Double {
-        val known = board.cells.filterNotNull().filter { it >= 0 }
-        val maxLevel = known.maxOrNull() ?: 0
-        val scale = maxOf(15, maxLevel).toDouble()
-        fun rank(level: Int): Double = 15.0 * level.toDouble() / scale
-
-        var score = board.emptyCount().toDouble() * EMPTY_REWARD
-        if (known.isNotEmpty() && CORNER_INDICES.any { board.cells[it] == maxLevel }) {
-            score += CORNER_REWARD
+    /** Allocation-light row/column heuristic; no temporary Lists or per-line sorting. */
+    private fun evaluate(cells: IntArray): Double {
+        var maxLevel = -1
+        var emptyCount = 0
+        for (value in cells) {
+            if (value == EMPTY) emptyCount++ else if (value >= 0 && value > maxLevel) maxLevel = value
         }
-
+        val scale = maxOf(15, maxLevel).toDouble()
+        var score = emptyCount * EMPTY_REWARD
+        if (maxLevel >= 0 && CORNER_INDICES.any { cells[it] == maxLevel }) score += CORNER_REWARD
         var mergeRuns = 0.0
         var monotonicityPenalty = 0.0
         var tileMassPenalty = 0.0
-
-        fun evaluateLine(values: List<Int?>) {
-            val packed = values.filterNotNull().filter { it >= 0 }.map(::rank)
-            if (packed.isEmpty()) return
-
-            for (i in 0 until packed.lastIndex) {
-                if (packed[i] == packed[i + 1]) mergeRuns += 1.0
+        val packed = DoubleArray(4)
+        for (axis in 0..1) for (line in 0..3) {
+            var count = 0
+            for (offset in 0..3) {
+                val index = if (axis == 0) line * 4 + offset else offset * 4 + line
+                val level = cells[index]
+                if (level >= 0) packed[count++] = 15.0 * level.toDouble() / scale
             }
-
             var increasing = 0.0
             var decreasing = 0.0
-            for (i in 0 until packed.lastIndex) {
-                val a = packed[i].let { it * it * it * it }
-                val b = packed[i + 1].let { it * it * it * it }
-                if (packed[i] > packed[i + 1]) increasing += a - b
-                else decreasing += b - a
+            for (i in 0 until count - 1) {
+                val a = packed[i]
+                val b = packed[i + 1]
+                if (a == b) mergeRuns += 1.0
+                val a4 = a * a * a * a
+                val b4 = b * b * b * b
+                if (a > b) increasing += a4 - b4 else decreasing += b4 - a4
             }
             monotonicityPenalty += minOf(increasing, decreasing)
-
-            for (value in packed) {
-                tileMassPenalty += Math.pow(value, SUM_POWER)
-            }
+            for (i in 0 until count) tileMassPenalty += Math.pow(packed[i], SUM_POWER)
         }
-
-        for (line in 0..3) {
-            evaluateLine((0..3).map { board[line, it] })
-            evaluateLine((0..3).map { board[it, line] })
-        }
-
-        return score +
-            mergeRuns * MERGE_REWARD +
-            mergeRuns * ADJACENCY_REWARD -
-            monotonicityPenalty * MONOTONICITY_WEIGHT -
-            tileMassPenalty * SUM_WEIGHT
+        return score + mergeRuns * MERGE_REWARD + mergeRuns * ADJACENCY_REWARD -
+            monotonicityPenalty * MONOTONICITY_WEIGHT - tileMassPenalty * SUM_WEIGHT
     }
 
+    private const val EMPTY = Int.MIN_VALUE
     private const val BASE_RAT_LEVEL = 0
     private const val NORMAL_DEPTH = 2
     private const val CROWD_DEPTH = 3
-    private const val MAX_NODES_PER_DIRECTION = 320
-    private const val SEARCH_TIME_MS = 120L
     private const val EMPTY_REWARD = 2_700.0
     private const val MERGE_REWARD = 1_200.0
     private const val ADJACENCY_REWARD = 700.0

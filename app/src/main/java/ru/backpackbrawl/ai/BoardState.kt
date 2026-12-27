@@ -153,7 +153,7 @@ object MovePlanner {
         }
 
         return if (best == Double.NEGATIVE_INFINITY) {
-            evaluate(board) - DEAD_END_PENALTY
+            if (budget.expired()) evaluate(board) else evaluate(board) - DEAD_END_PENALTY
         } else {
             best
         }

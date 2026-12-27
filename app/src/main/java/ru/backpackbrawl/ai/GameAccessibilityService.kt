@@ -337,13 +337,19 @@ class GameAccessibilityService : AccessibilityService() {
                 marginEnd = dp(4)
             })
         }
-        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76)))
+        box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(Button(this).apply {
             text = "Пустая клетка"; isAllCaps = false
+            minHeight = dp(36); minimumHeight = dp(36); minWidth = dp(0)
+            setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { save(0) }
         })
-        val customButton = Button(this).apply { text = "Другой уровень 0–999"; isAllCaps = false }
+        val customButton = Button(this).apply {
+            text = "Другой уровень 0–999"; isAllCaps = false
+            minHeight = dp(36); minimumHeight = dp(36); minWidth = dp(0)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
         actions.addView(customButton)
         box.addView(actions)
         val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }

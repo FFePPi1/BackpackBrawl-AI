@@ -126,23 +126,46 @@ object BoardRecognizer {
         return 1
     }
 
-    /** Save one user-confirmed visual class. 0=empty, 1=base rat level, 2=next level. */
+    /** Persist multiple examples per class. User labels: 0=empty, 1..5=rat levels 0..4. */
     fun saveUserVisualTemplate(context: Context, cellIndex: Int, label: Int): Boolean {
         val cell = latestBoard.getOrNull(cellIndex) ?: return false
         if (cell.features.size != 40 || label !in 0..5) return false
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val key = "user_visual_templates_$label"
+        val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }
+        val sample = cell.features.joinToString(",")
+        val updated = (samples.filterNot { it == sample } + sample).takeLast(8)
+        prefs.edit().putString(key, updated.joinToString("|")).apply()
+        return true
+    }
+
+    fun userTemplateCounts(context: Context): Map<Int, Int> {
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        return (0..5).associateWith { label ->
+            (prefs.getString("user_visual_templates_$label", "") ?: "").split("|").count { it.isNotBlank() }
+        }.filterValues { it > 0 }
+    }
+
+    fun deleteUserTemplates(context: Context, label: Int): Boolean {
+        if (label !in 0..5) return false
         context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
-            .putString("user_visual_template_$label", cell.features.joinToString(","))
-            .apply()
+            .remove("user_visual_templates_$label").apply()
         return true
     }
 
     private fun matchUserVisualTemplate(prefs: android.content.SharedPreferences, features: List<Float>): Pair<Int, Float>? {
         if (features.size != 40) return null
-        return (0..5).mapNotNull { label ->
-            val values = (prefs.getString("user_visual_template_$label", "") ?: "")
-                .split(",").mapNotNull { it.toFloatOrNull() }
-            if (values.size != 40) null else label to featureDistance(features, values)
-        }.minByOrNull { it.second }?.takeIf { it.second <= 0.20f }
+        val ranked = (0..5).flatMap { label ->
+            (prefs.getString("user_visual_templates_$label", "") ?: "").split("|")
+                .filter { it.isNotBlank() }.mapNotNull { sample ->
+                    val values = sample.split(",").mapNotNull { it.toFloatOrNull() }
+                    if (values.size != 40) null else label to featureDistance(features, values)
+                }
+        }.sortedBy { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        val second = ranked.drop(1).firstOrNull { it.first != best.first }
+        if (best.second > 0.20f || (second != null && second.second - best.second < 0.025f)) return null
+        return best.first to best.second
     }
 
     fun recordCaptureFailure(message: String) {

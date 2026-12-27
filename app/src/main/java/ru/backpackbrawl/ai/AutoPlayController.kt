@@ -36,6 +36,7 @@ class AutoPlayController(
     private var stableFrames = 0
     private var waitingForMove = false
     private var beforeFingerprint: List<Long> = emptyList()
+    private var beforeBoardState: BoardState? = null
     private var pendingMerges: List<Pair<Int, Int>> = emptyList()
     private var expectedBoardAfterMove: BoardState? = null
     private var moveDeadline = 0L
@@ -103,6 +104,7 @@ class AutoPlayController(
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
+        beforeBoardState = null
         waitingForTraining = false
         movesMade = 0
         moveRetryCount = 0
@@ -133,6 +135,7 @@ class AutoPlayController(
         waitingForTraining = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
+        beforeBoardState = null
         expectedBoardAfterMove = null
         targetGamePackage = null
         gameForegroundSinceMs = 0L
@@ -302,6 +305,7 @@ class AutoPlayController(
         }
 
         if (waitingForMove) {
+            var spawnOnlyTransition = false
             if (fingerprint == beforeFingerprint) {
                 if (System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
                 else publishStatus("Ход отправлен. Жду завершения анимации и свежий снимок поля…")
@@ -323,8 +327,8 @@ class AutoPlayController(
                 matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())
             if (transitionVerified) {
                 val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
-                val learnedSpawn = BoardRecognizer.learnSpawnedBaseRat(appContext, expected!!, board)
-                val learned = learnedMerges + learnedSpawn
+                // Random spawn levels depend on the current board; never force them to level zero.
+                val learned = learnedMerges
                 val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
                 stats.edit()
                     .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
@@ -333,6 +337,23 @@ class AutoPlayController(
                     .apply()
                 publishStatus("Ход подтверждён. Автоматически изучено примеров: $learned. Проверяю фактическое поле…")
             } else {
+                val attemptedDirection = lastMoveDirection
+                val previousBoard = beforeBoardState
+                spawnOnlyTransition = previousBoard != null &&
+                    MoveTransitionVerifier.isSpawnOnlyTransition(previousBoard, board)
+                if (spawnOnlyTransition && attemptedDirection != null) {
+                    if (rejectedBoardFingerprint != fingerprint) {
+                        rejectedBoardFingerprint = fingerprint
+                        rejectedDirections.clear()
+                    }
+                    rejectedDirections.add(attemptedDirection)
+                    moveRetryCount = rejectedDirections.size
+                    AiDiagnosticLog.add(
+                        "СВАЙП БЕЗ СДВИГА: направление=$attemptedDirection; старые крысы остались на местах, " +
+                            "появилась только новая крыса; направление исключено для фактического поля; поле=" +
+                            board.joinToString(",") { cell -> cell.level?.toString() ?: if (cell.kind == CellKind.EMPTY) "." else "?" }
+                    )
+                }
                 // Keep the observed board as source of truth, but record the exact
                 // transition diff so movement, merge, spawn and recognition errors
                 // can be distinguished from one another in the next diagnostic log.
@@ -357,13 +378,20 @@ class AutoPlayController(
                 stats.edit()
                     .putInt("autoplay_resynced_moves", stats.getInt("autoplay_resynced_moves", 0) + 1)
                     .apply()
-                publishStatus("Поле изменилось. Модель не совпала с прогнозом — перестраиваю план по фактическому полю, без остановки.")
+                if (!spawnOnlyTransition) {
+                    publishStatus("Поле изменилось. Модель не совпала с прогнозом — перестраиваю план по фактическому полю, без остановки.")
+                }
             }
             waitingForMove = false
             expectedBoardAfterMove = null
+            beforeBoardState = null
             moveRetryCount = 0
+            val completedDirection = lastMoveDirection
             lastMoveDirection = null
-            publishStatus("Фактическое поле принято. Проверяю следующий ход…")
+            publishStatus(if (spawnOnlyTransition && completedDirection != null)
+                "Свайп $completedDirection не сдвинул старые крысы — исключил его и проверяю другие направления."
+            else
+                "Фактическое поле принято. Проверяю следующий ход…")
             // Give the recognizer at least one more fresh frame using the new templates.
             stableFingerprint = emptyList()
             stableFrames = 0
@@ -473,6 +501,7 @@ class AutoPlayController(
             simulated.board.cells[index]?.let { index to it }
         }
         beforeFingerprint = sourceFingerprint
+        beforeBoardState = board
         lastMoveDirection = plan.direction
         pendingMerges = mergeTargets
         expectedBoardAfterMove = simulated.board
@@ -480,6 +509,7 @@ class AutoPlayController(
         waitingForMove = true
         if (!service.swipe(plan.direction.name)) {
             waitingForMove = false
+            beforeBoardState = null
             expectedBoardAfterMove = null
             pendingMerges = emptyList()
             lastMoveDirection = null
@@ -526,6 +556,7 @@ class AutoPlayController(
         moveRetryCount = rejectedDirections.size
         AiDiagnosticLog.add("ТАЙМАУТ: не увидел подтверждённое изменение после свайпа ${direction?.name ?: "?"}; направление исключено для текущего поля ($moveRetryCount/4); frame=${BoardRecognizer.latestSnapshot?.frameId}; frameAge=${BoardRecognizer.latestSnapshot?.capturedAtMs?.let { System.currentTimeMillis() - it }}мс")
         waitingForMove = false
+        beforeBoardState = null
         expectedBoardAfterMove = null
         pendingMerges = emptyList()
         lastMoveDirection = null

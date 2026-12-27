@@ -146,6 +146,21 @@ class BoardStateTest {
         assertFalse(board.move(MoveDirection.DOWN).changed)
     }
 
+    @Test fun plannerNeverChoosesRightWhenEveryRowIsAlreadyAgainstRightWall() {
+        val board = BoardState(listOf(
+            null, 0, 1, 2,
+            null, 3, 4, 5,
+            null, 6, 7, 8,
+            null, 9, 10, 11
+        ))
+        assertFalse(board.move(MoveDirection.RIGHT).changed)
+        assertTrue(board.move(MoveDirection.LEFT).changed)
+        val plan = MovePlanner.bestMove(board)
+        assertNotNull(plan)
+        assertNotEquals(MoveDirection.RIGHT, plan!!.direction)
+        assertTrue(board.move(plan.direction).changed)
+    }
+
 
     @Test fun plannerSkipsDirectionThatFailedOnTheCurrentBoard() {
         val board = BoardState(listOf(

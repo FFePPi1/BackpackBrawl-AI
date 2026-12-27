@@ -126,6 +126,25 @@ object BoardRecognizer {
         return 1
     }
 
+    /** Save one user-confirmed visual class. 0=empty, 1=base rat level, 2=next level. */
+    fun saveUserVisualTemplate(context: Context, cellIndex: Int, label: Int): Boolean {
+        val cell = latestBoard.getOrNull(cellIndex) ?: return false
+        if (cell.features.size != 40 || label !in 0..2) return false
+        context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
+            .putString("user_visual_template_$label", cell.features.joinToString(","))
+            .apply()
+        return true
+    }
+
+    private fun matchUserVisualTemplate(prefs: android.content.SharedPreferences, features: List<Float>): Pair<Int, Float>? {
+        if (features.size != 40) return null
+        return (0..2).mapNotNull { label ->
+            val values = (prefs.getString("user_visual_template_$label", "") ?: "")
+                .split(",").mapNotNull { it.toFloatOrNull() }
+            if (values.size != 40) null else label to featureDistance(features, values)
+        }.minByOrNull { it.second }?.takeIf { it.second <= 0.20f }
+    }
+
     fun recordCaptureFailure(message: String) {
         latestCaptureError = message
     }
@@ -188,12 +207,20 @@ object BoardRecognizer {
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
-            // A known rat template takes precedence over an empty/uncertain heuristic.
-            val matched = matchLevel(sample.features, templates)
-            val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
-            val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
-            CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
-                matched?.first, sample.features)
+            val userMatch = matchUserVisualTemplate(prefs, sample.features)
+            if (userMatch != null) {
+                val label = userMatch.first
+                val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
+                val level = if (label == 1) 0 else if (label == 2) 1 else null
+                CellObservation(index, kind, fingerprint(kind, sample.features),
+                    (1f - userMatch.second / 0.20f).coerceIn(0.55f, 0.99f), level, sample.features)
+            } else {
+                val matched = matchLevel(sample.features, templates)
+                val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
+                val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
+                CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
+                    matched?.first, sample.features)
+            }
         }
         // Animation changes sprite pixels every frame. Autoplay needs a logical
         // board fingerprint (cell kind + recognized level), not a raw-image hash,

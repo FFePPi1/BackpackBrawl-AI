@@ -298,7 +298,8 @@ class GameAccessibilityService : AccessibilityService() {
         }
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(Button(this).apply {
-            text = "×"; isAllCaps = false; minWidth = dp(38)
+            text = "×"; isAllCaps = false; minWidth = dp(34)
+            minHeight = dp(30); minimumHeight = dp(30)
             setOnClickListener { dismissTrainingPrompt() }
         })
         box.addView(header)
@@ -386,7 +387,7 @@ class GameAccessibilityService : AccessibilityService() {
         })
         val customButton = Button(this).apply {
             text = "Другой уровень 0–999"; isAllCaps = false
-            minHeight = dp(36); minimumHeight = dp(36); minWidth = dp(0)
+            minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
             setPadding(dp(8), 0, dp(8), 0)
         }
         actions.addView(customButton)
@@ -410,6 +411,7 @@ class GameAccessibilityService : AccessibilityService() {
         }
         box.addView(Button(this).apply {
             text = "Остановить автоигру"; isAllCaps = false
+            minHeight = dp(30); minimumHeight = dp(30)
             setOnClickListener { dismissTrainingPrompt() }
         })
 

@@ -29,6 +29,9 @@ object BoardRecognizer {
     private const val FEATURE_VERSION = 4
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
+    // Limit expensive pixel analysis to a useful cadence instead of processing every display frame.
+    private var lastAnalysisAtMs = 0L
+    private const val MIN_ANALYSIS_INTERVAL_MS = 110L
     @Volatile var latestFrameBitmap: Bitmap? = null
         private set
     @Volatile var latestCaptureAtMs: Long = 0L
@@ -192,17 +195,22 @@ object BoardRecognizer {
         return true
     }
 
-    private fun matchUserVisualTemplate(prefs: android.content.SharedPreferences, features: List<Float>): Pair<Int, Float>? {
-        if (features.size != 40) return null
-        val labels = prefs.all.keys.mapNotNull { key ->
-            if (!key.startsWith("user_visual_templates_")) null else key.removePrefix("user_visual_templates_").toIntOrNull()
-        }.filter { it in 0..1000 }.distinct()
-        val ranked = labels.flatMap { label ->
-            (prefs.getString("user_visual_templates_$label", "") ?: "").split("|")
-                .filter { it.isNotBlank() }.mapNotNull { sample ->
-                    val values = sample.split(",").mapNotNull { it.toFloatOrNull() }
-                    if (values.size != 40) null else label to visualColorDistance(features, values)
-                }
+    private fun loadUserVisualTemplates(prefs: android.content.SharedPreferences): Map<Int, List<List<Float>>> {
+        return prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith("user_visual_templates_")) return@mapNotNull null
+            val label = key.removePrefix("user_visual_templates_").toIntOrNull()?.takeIf { it in 0..1000 }
+                ?: return@mapNotNull null
+            val samples = (prefs.getString(key, "") ?: "").split("|").mapNotNull { sample ->
+                sample.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 40 }
+            }
+            if (samples.isEmpty()) null else label to samples
+        }.toMap()
+    }
+
+    private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>): Pair<Int, Float>? {
+        if (features.size != 40 || templates.isEmpty()) return null
+        val ranked = templates.flatMap { (label, samples) ->
+            samples.map { sample -> label to visualColorDistance(features, sample) }
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.drop(1).firstOrNull { it.first != best.first }
@@ -224,6 +232,8 @@ object BoardRecognizer {
     fun observe(image: Image) {
         latestCaptureCount = captures.incrementAndGet()
         latestCaptureAtMs = System.currentTimeMillis()
+        if (latestCaptureAtMs - lastAnalysisAtMs < MIN_ANALYSIS_INTERVAL_MS) return
+        lastAnalysisAtMs = latestCaptureAtMs
         latestCaptureWidth = image.width
         latestCaptureHeight = image.height
         latestCaptureError = "Кадр получен"
@@ -245,7 +255,7 @@ object BoardRecognizer {
         }
         // Full-screen preview is diagnostic only. Building it on every display frame
         // starves the recognizer/controller on mid-range phones; refresh it at most twice per second.
-        if (latestCaptureAtMs - latestPreviewAtMs >= 600L || latestFrameBitmap == null) {
+        if (latestCaptureAtMs - latestPreviewAtMs >= 1800L || latestFrameBitmap == null) {
             try {
                 latestFrameBitmap = makeDiagnosticPreview(image)
                 latestPreviewAtMs = latestCaptureAtMs
@@ -276,6 +286,8 @@ object BoardRecognizer {
         val cellW = ((xs.max() - xs.min()) / 3f).coerceAtLeast(1f)
         val cellH = ((ys.max() - ys.min()) / 3f).coerceAtLeast(1f)
         val templates = loadTemplates(prefs).toMutableMap()
+        // Decode persisted user samples once per frame, not once for every board cell.
+        val userTemplates = loadUserVisualTemplates(prefs)
         val guideTemplates = loadGuideTemplates(pixels, image.width, image.height, rowStride, pixelStride, xs, ys, cellW, cellH)
         guideTemplates.forEach { (level, features) ->
             templates[level] = listOf(features) + (templates[level] ?: emptyList())
@@ -283,7 +295,7 @@ object BoardRecognizer {
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
-            val userMatch = matchUserVisualTemplate(prefs, sample.features)
+            val userMatch = matchUserVisualTemplate(userTemplates, sample.features)
             if (userMatch != null) {
                 val label = userMatch.first
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED

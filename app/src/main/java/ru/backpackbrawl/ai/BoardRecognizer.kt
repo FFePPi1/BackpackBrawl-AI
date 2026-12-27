@@ -651,11 +651,11 @@ object BoardRecognizer {
         val boardLeft = xs.min() - cellW * 0.5f
         val boardBottom = ys.max() + cellH * 0.5f
         val firstX = boardLeft + cellW * 0.42f
-        val columnStep = cellW * 0.68f
-        val firstRowY = boardBottom + cellH * 1.08f
-        val rowStep = cellH * 0.58f
-        val guideW = cellW * 0.68f
-        val guideH = cellH * 0.62f
+        val columnStep = cellW * 0.62f
+        val firstRowY = boardBottom + cellH * 0.98f
+        val rowStep = cellH * 0.52f
+        val guideW = cellW * 0.62f
+        val guideH = cellH * 0.68f
         val result = LinkedHashMap<Int, List<Float>>()
         for (row in 0..1) for (column in 0..4) {
             val cx = firstX + column * columnStep

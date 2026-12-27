@@ -269,7 +269,7 @@ class GameAccessibilityService : AccessibilityService() {
             text = "Нужна подсказка: клетка №${target.index + 1}\nРяд ${target.index / 4 + 1}, столбец ${target.index % 4 + 1}"
             textSize = 15f; setTextColor(0xFFFFFFFF.toInt())
         }
-        val hint = TextView(this).apply {
+        val instructionText = TextView(this).apply {
             text = "Ряд — горизонталь (сверху вниз нумерация 1–4). Столбец — вертикаль (слева направо 1–4). Спрашиваю только потому, что эту клетку пока не удалось уверенно распознать."
             textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
         }
@@ -279,7 +279,7 @@ class GameAccessibilityService : AccessibilityService() {
             Toast.makeText(this, if (ok) "Образец сохранён. Проверяю поле дальше." else "Не удалось сохранить образец.", Toast.LENGTH_LONG).show()
             if (ok) Handler(Looper.getMainLooper()).postDelayed({ ScreenCaptureService.instance?.startAutoplay() }, 500L)
         }
-        box.addView(title); box.addView(hint)
+        box.addView(title); box.addView(instructionText)
         box.addView(Button(this).apply { text = "Пустая клетка"; isAllCaps = false; setOnClickListener { save(0) } })
         val levelInput = EditText(this).apply { hint = "Уровень крысы: 0, 1, 2, 3…"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 16f }
         box.addView(levelInput)

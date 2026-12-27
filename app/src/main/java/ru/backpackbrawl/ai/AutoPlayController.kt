@@ -333,8 +333,26 @@ class AutoPlayController(
                     .apply()
                 publishStatus("Ход подтверждён. Автоматически изучено примеров: $learned. Проверяю фактическое поле…")
             } else {
-                // Random spawns and imperfect predictions must not kill autoplay.
-                // The freshly captured, fully decoded board is the source of truth.
+                // Keep the observed board as source of truth, but record the exact
+                // transition diff so movement, merge, spawn and recognition errors
+                // can be distinguished from one another in the next diagnostic log.
+                val actual = board.map { cell ->
+                    when (cell.kind) {
+                        CellKind.EMPTY -> "."
+                        CellKind.UNKNOWN -> "?"
+                        CellKind.OCCUPIED -> cell.level?.toString() ?: "?"
+                    }
+                }
+                val expectedCells = expected?.cells?.map { it?.toString() ?: "." } ?: emptyList()
+                val differences = if (expectedCells.size == 16) (0 until 16).mapNotNull { index ->
+                    if (expectedCells[index] != actual[index]) "${index + 1}:${expectedCells[index]}->${actual[index]}" else null
+                } else listOf("нет прогноза")
+                AiDiagnosticLog.add(
+                    "ПЕРЕХОД НЕ СОВПАЛ: ход=${lastMoveDirection?.name ?: "?"}; " +
+                        "слияния=${pendingMerges.joinToString { "${it.first + 1}:${it.second}" }}; " +
+                        "ожидалось=${expectedCells.joinToString(",")}; факт=${actual.joinToString(",")}; " +
+                        "различия=${differences.joinToString(";")}"
+                )
                 val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
                 stats.edit()
                     .putInt("autoplay_resynced_moves", stats.getInt("autoplay_resynced_moves", 0) + 1)

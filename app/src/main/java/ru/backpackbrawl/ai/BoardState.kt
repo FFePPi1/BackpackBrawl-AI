@@ -53,8 +53,16 @@ data class PlannedMove(val direction: MoveDirection, val result: MoveResult, val
 
 object MovePlanner {
     /** Full Expectimax over every legal swipe and every possible empty-cell spawn. */
-    fun bestMove(board: BoardState, excludedDirections: Set<MoveDirection> = emptySet()): PlannedMove? {
+    fun bestMove(
+        board: BoardState,
+        excludedDirections: Set<MoveDirection> = emptySet(),
+        spawnLevelWeights: List<Pair<Int, Double>> = listOf(BASE_RAT_LEVEL to 1.0)
+    ): PlannedMove? {
         val legal = board.legalMoves().filterNot { it in excludedDirections }
+        val validWeights = spawnLevelWeights.filter { it.first >= 0 && it.second > 0.0 && it.second.isFinite() }
+        val weightTotal = validWeights.sumOf { it.second }.takeIf { it > 0.0 } ?: 1.0
+        val normalizedSpawnWeights = if (validWeights.isEmpty()) listOf(BASE_RAT_LEVEL to 1.0) else
+            validWeights.groupBy { it.first }.map { (level, values) -> level to (values.sumOf { it.second } / weightTotal) }
         if (legal.isEmpty()) return null
         val depthLimit = if (board.emptyCount() <= 3) CROWD_DEPTH else NORMAL_DEPTH
         val cache = HashMap<SearchKey, Double>(4096)
@@ -63,7 +71,7 @@ object MovePlanner {
             if (Thread.currentThread().isInterrupted) break
             val result = board.move(direction)
             if (!result.changed) continue
-            val future = chanceValue(toSearchCells(result.board), 1, depthLimit, cache)
+            val future = chanceValue(toSearchCells(result.board), 1, depthLimit, cache, normalizedSpawnWeights)
             val plan = PlannedMove(direction, result, (future + result.merges * MERGE_REWARD).toLong())
             if (bestPlan == null || plan.score > bestPlan.score) bestPlan = plan
         }
@@ -135,14 +143,17 @@ object MovePlanner {
         return SearchMove(output, merges, !output.contentEquals(cells))
     }
 
-    private fun chanceValue(cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>): Double {
+    private fun chanceValue(
+        cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>,
+        spawnWeights: List<Pair<Int, Double>>
+    ): Double {
         if (depth > depthLimit) return evaluate(cells)
         val key = SearchKey(cells, depth, true)
         cache[key]?.let { return it }
         var emptyCount = 0
         for (value in cells) if (value == EMPTY) emptyCount++
         if (emptyCount == 0) {
-            val value = bestValue(cells, depth, depthLimit, cache)
+            val value = bestValue(cells, depth, depthLimit, cache, spawnWeights)
             cache[key] = value
             return value
         }
@@ -151,23 +162,27 @@ object MovePlanner {
         for (index in cells.indices) {
             if (Thread.currentThread().isInterrupted) return evaluate(cells)
             if (cells[index] == EMPTY) {
-                val spawned = cells.copyOf()
-                spawned[index] = BASE_RAT_LEVEL
-                val outcome = bestValue(spawned, depth, depthLimit, cache)
-                total += outcome
-                if (outcome < worst) worst = outcome
+                for ((spawnLevel, probability) in spawnWeights) {
+                    val spawned = cells.copyOf()
+                    spawned[index] = spawnLevel
+                    val outcome = bestValue(spawned, depth, depthLimit, cache, spawnWeights)
+                    total += outcome * probability
+                    if (outcome < worst) worst = outcome
+                }
             }
         }
-        // Risk-sensitive Expectimax: optimize the average spawn outcome while
-        // reserving weight for the worst spawn position, so a fragile board is
-        // not chosen just because most random spawns happen to be harmless.
+        // Model the empirically observed spawn-level distribution instead of
+        // assuming every newly-created rat is always level zero.
         val expected = total / emptyCount
         val value = expected * EXPECTED_OUTCOME_WEIGHT + worst * WORST_CASE_WEIGHT
         cache[key] = value
         return value
     }
 
-    private fun bestValue(cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>): Double {
+    private fun bestValue(
+        cells: IntArray, depth: Int, depthLimit: Int, cache: MutableMap<SearchKey, Double>,
+        spawnWeights: List<Pair<Int, Double>>
+    ): Double {
         if (depth > depthLimit) return evaluate(cells)
         val key = SearchKey(cells, depth, false)
         cache[key]?.let { return it }
@@ -176,7 +191,7 @@ object MovePlanner {
             if (Thread.currentThread().isInterrupted) return evaluate(cells)
             val result = move(cells, direction)
             if (!result.changed) continue
-            val value = chanceValue(result.cells, depth + 1, depthLimit, cache) + result.merges * MERGE_REWARD
+            val value = chanceValue(result.cells, depth + 1, depthLimit, cache, spawnWeights) + result.merges * MERGE_REWARD
             if (value > best) best = value
         }
         val value = if (best == Double.NEGATIVE_INFINITY) evaluate(cells) - DEAD_END_PENALTY else best

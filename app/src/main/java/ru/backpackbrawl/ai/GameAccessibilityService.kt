@@ -330,13 +330,14 @@ class GameAccessibilityService : AccessibilityService() {
             "золотая", "силуэт 9", "силуэт 10", "силуэт 11",
             "силуэт 12", "силуэт 13", "силуэт 14", "силуэт 15", "силуэт 16"
         )
-        // Coordinates are normalized against the 820×1792 source screenshot.
+        // Normalized crop centers for the exact 1080×2436 source screenshot.
+        // The tall silhouettes in levels 14–15 sit higher than the small rats on row 4.
         val spriteCenters = arrayOf(
             0.237f to 0.238f, 0.373f to 0.238f, 0.516f to 0.238f, 0.663f to 0.238f,
             0.237f to 0.288f, 0.373f to 0.288f, 0.516f to 0.288f, 0.663f to 0.288f,
             0.237f to 0.339f, 0.373f to 0.339f, 0.516f to 0.339f, 0.663f to 0.339f,
-            0.237f to 0.390f, 0.373f to 0.390f, 0.516f to 0.390f, 0.663f to 0.390f,
-            0.237f to 0.440f
+            0.237f to 0.390f, 0.373f to 0.390f, 0.516f to 0.374f, 0.663f to 0.376f,
+            0.237f to 0.435f
         )
         for (level in 0..16) {
             val card = LinearLayout(this).apply {
@@ -356,7 +357,8 @@ class GameAccessibilityService : AccessibilityService() {
                 // The original guide has 17 ordered sprites: 4 + 4 + 4 + 4 + 1.
                 // Levels 9–16 are already black silhouettes in that exact source image.
                 val cropW = (guide.width * 0.098f).toInt().coerceAtLeast(1)
-                val cropH = (guide.height * 0.044f).toInt().coerceAtLeast(1)
+                val cropHeightFraction = if (level in 14..16) 0.05f else 0.035f
+                val cropH = (guide.height * cropHeightFraction).toInt().coerceAtLeast(1)
                 val left = (cx - cropW / 2).coerceIn(0, guide.width - cropW)
                 val top = (cy - cropH / 2).coerceIn(0, guide.height - cropH)
                 try {

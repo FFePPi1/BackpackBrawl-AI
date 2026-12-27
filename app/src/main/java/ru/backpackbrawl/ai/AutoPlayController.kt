@@ -21,6 +21,7 @@ class AutoPlayController(
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+    @Volatile private var waitingForTraining = false
     private var stableFingerprint: List<Long> = emptyList()
     private var stableFrames = 0
     private var waitingForMove = false
@@ -75,6 +76,7 @@ class AutoPlayController(
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
+        waitingForTraining = false
         movesMade = 0
         expectedBoardAfterMove = null
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
@@ -91,6 +93,7 @@ class AutoPlayController(
 
     fun stop(message: String = "Автоигра остановлена.") {
         running = false
+        waitingForTraining = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
         expectedBoardAfterMove = null
@@ -98,6 +101,16 @@ class AutoPlayController(
         gameForegroundSinceMs = 0L
         hideRunningNotification()
         publishStatus(message)
+    }
+
+    /** Continue the same autoplay session after the user labels an uncertain rat. */
+    fun resumeAfterTraining() {
+        if (!running || !waitingForTraining) return
+        waitingForTraining = false
+        stableFingerprint = emptyList()
+        stableFrames = 0
+        lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: lastProcessedFrameId
+        publishStatus("Обучение сохранено. Продолжаю автоигру без повторного запуска…")
     }
 
     private fun publishStatus(message: String) {
@@ -151,6 +164,7 @@ class AutoPlayController(
     }
 
     private fun tick() {
+        if (waitingForTraining) return
         if (GameAccessibilityService.instance == null) {
             stop("Автоигра остановлена: служба специальных возможностей отключена.")
             return
@@ -251,9 +265,9 @@ class AutoPlayController(
             val guideCount = prefs.getInt("guide_templates_seen", 0)
             val guideLevels = prefs.getString("guide_levels_seen", "").orEmpty().ifBlank { "нет" }
             val unmatched = prefs.getString("unmatched_rat_cells", "").orEmpty().ifBlank { "нет" }
-            publishStatus("Нужно уточнение клетки. Открываю обучение поверх игры…")
+            waitingForTraining = true
+            publishStatus("Нужно уточнение клетки. Автоигра ждёт твой ответ и продолжит тот же сеанс.")
             GameAccessibilityService.instance?.showTrainingPrompt()
-            stop("Ожидаю подсказку по распознаванию. После ответа ИИ продолжит проверку.")
             return
         }
 
@@ -307,12 +321,12 @@ class AutoPlayController(
     }
 
     companion object {
-        private const val POLL_MS = 250L
+        private const val POLL_MS = 120L
         private const val GAME_LAUNCH_SETTLE_MS = 1400L
         private const val FOREGROUND_SWITCH_TIMEOUT_MS = 35_000L
         private const val MOVE_TIMEOUT_MS = 6500L
         private const val FRAME_STALE_MS = 1800L
-        private const val REQUIRED_STABLE_FRAMES = 3
+        private const val REQUIRED_STABLE_FRAMES = 2
         private const val MIN_LEVEL_CONFIDENCE = 0.25f
         private const val AUTO_CHANNEL = "brawl_autoplay"
         private const val AUTO_NOTIFICATION = 42

@@ -665,7 +665,7 @@ object BoardRecognizer {
     private fun ensureFeatureVersion(prefs: android.content.SharedPreferences) {
         if (prefs.getInt("vision_feature_version", 0) == FEATURE_VERSION) return
         val previousVersion = prefs.getInt("vision_feature_version", 0)
-        val preservedUserCounts = userTemplateCountsFromPrefs(prefs)
+        val preservedUserCounts = prefs.all.keys.filter { it.startsWith("user_visual_templates_") }.sorted().joinToString(",")
         AiDiagnosticLog.add("VISION_VERSION: $previousVersion -> $FEATURE_VERSION; userTemplates preserved=$preservedUserCounts")
         val oldLevels = (prefs.getString("rat_template_levels", "") ?: "")
             .split(",").mapNotNull { it.toIntOrNull() }

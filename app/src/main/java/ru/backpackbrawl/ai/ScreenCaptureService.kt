@@ -110,6 +110,10 @@ class ScreenCaptureService : Service() {
         autoPlayController?.stop(message)
     }
 
+    fun resumeAfterTraining() {
+        autoPlayController?.resumeAfterTraining()
+    }
+
     private fun createNotification() {
         val channelId = "brawl_capture"
         if (Build.VERSION.SDK_INT >= 26) {

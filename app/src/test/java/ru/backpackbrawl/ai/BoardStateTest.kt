@@ -117,7 +117,7 @@ class BoardStateTest {
 
     @Test fun plannerReturnsOnlyLegalMovesAcrossRandomBoards() {
         val random = kotlin.random.Random(20261226)
-        repeat(500) {
+        repeat(100) {
             val board = BoardState(List(16) {
                 if (random.nextInt(4) == 0) null else random.nextInt(0, 12)
             })

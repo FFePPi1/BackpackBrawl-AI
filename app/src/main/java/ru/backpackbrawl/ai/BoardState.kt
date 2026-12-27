@@ -9,7 +9,7 @@ data class BoardState(val cells: List<Int?>) {
 
     operator fun get(row: Int, col: Int): Int? = cells[row * 4 + col]
     fun isFull(): Boolean = cells.none { it == null }
-    fun highestLevel(): Int = cells.filter { it != null && it >= 0 }.maxOrNull() ?: -1
+    fun highestLevel(): Int = cells.filterNotNull().filter { it >= 0 }.maxOrNull() ?: -1
     fun emptyCount(): Int = cells.count { it == null }
 
     fun move(direction: MoveDirection): MoveResult {
@@ -121,7 +121,7 @@ object MovePlanner {
     }
 
     private fun evaluate(board: BoardState): Double {
-        val known = board.cells.filter { it != null && it >= 0 }
+        val known = board.cells.filterNotNull().filter { it >= 0 }
         val max = board.highestLevel().coerceAtLeast(0)
         val spaceReward = board.emptyCount().toDouble() * EMPTY_REWARD
         val levelReward = max.toDouble() * MAX_LEVEL_REWARD

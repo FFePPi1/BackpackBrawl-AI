@@ -131,6 +131,10 @@ object BoardRecognizer {
         // Save the exact feature vector shown in the prompt. Do not read latestBoard
         // here: capture frames continue arriving while the user is answering.
         if (features.size != 40 || label !in 0..1000 || features.any { !it.isFinite() }) return false
+        // Every valid sample has three normalized color histograms (one per RGB channel).
+        // Reject blank/invalid frames instead of permanently teaching an empty feature vector.
+        val histogramMass = features.take(24).sum()
+        if (histogramMass !in 2.5f..3.5f) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val key = "user_visual_templates_$label"
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }

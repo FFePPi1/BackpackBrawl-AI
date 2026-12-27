@@ -56,6 +56,7 @@ class AutoPlayController(
     private var targetGamePackage: String? = null
     private var gameForegroundSinceMs = 0L
     private var staleSinceMs = 0L
+    private var lastStaleStatusAtMs = 0L
     private val tickTask = object : Runnable {
         override fun run() {
             if (!running) return
@@ -128,6 +129,7 @@ class AutoPlayController(
         lastProcessedFrameId = BoardRecognizer.latestSnapshot?.frameId ?: -1L
         gameForegroundSinceMs = 0L
         staleSinceMs = 0L
+        lastStaleStatusAtMs = 0L
         foregroundDeadline = System.currentTimeMillis() + FOREGROUND_SWITCH_TIMEOUT_MS
         showRunningNotification()
         if (accessibility?.launchGameForAutoplay(selectedGamePackage) != true) {
@@ -160,6 +162,7 @@ class AutoPlayController(
         targetGamePackage = null
         gameForegroundSinceMs = 0L
         staleSinceMs = 0L
+        lastStaleStatusAtMs = 0L
         hideRunningNotification()
         publishStatus(message)
     }
@@ -290,14 +293,26 @@ class AutoPlayController(
         }
         if (frameAge > FRAME_STALE_MS) {
             val now = System.currentTimeMillis()
-            if (staleSinceMs == 0L) staleSinceMs = now
+            if (staleSinceMs == 0L) {
+                staleSinceMs = now
+                AiDiagnosticLog.add("ЗАХВАТ ЗАДЕРЖАЛСЯ: snapshotAge=${frameAge}мс; callbacks=${ScreenCaptureService.readerCallbackCount}; captureError=${BoardRecognizer.latestCaptureError}")
+            }
             stableFingerprint = emptyList()
             stableFrames = 0
-            // Keep the session alive through temporary MediaProjection pauses.
-            publishStatus("Кадр временно задержался. Автоигра остаётся включённой и продолжит сама, когда захват восстановится…")
+            if (now - staleSinceMs >= CAPTURE_RECOVERY_TIMEOUT_MS) {
+                AiDiagnosticLog.add("ЗАХВАТ НЕ ВОССТАНОВИЛСЯ: длительность=${now - staleSinceMs}мс; callbacks=${ScreenCaptureService.readerCallbackCount}; latestCaptureAge=${now - BoardRecognizer.latestCaptureAtMs}мс; error=${BoardRecognizer.latestCaptureError}")
+                stop("Захват экрана не обновлялся более 10 секунд. Автоигра остановлена безопасно; проверь разрешение захвата и верни игру на передний план.")
+                return
+            }
+            // Avoid filling the 1200-line journal with the same 120 ms status.
+            if (now - lastStaleStatusAtMs >= STALE_STATUS_INTERVAL_MS) {
+                lastStaleStatusAtMs = now
+                publishStatus("Кадр временно задержался. Автоигра ждёт восстановления захвата…")
+            }
             return
         }
         staleSinceMs = 0L
+        lastStaleStatusAtMs = 0L
         // Never count the same captured image several times just because the timer ticked.
         if (frameId <= lastProcessedFrameId) {
             if (waitingForMove && System.currentTimeMillis() > moveDeadline) retryOrWaitForMove()
@@ -726,6 +741,7 @@ class AutoPlayController(
         private const val PLANNER_WATCHDOG_MS = 8_000L
         private const val FRAME_STALE_MS = 3500L
         private const val CAPTURE_RECOVERY_TIMEOUT_MS = 10_000L
+        private const val STALE_STATUS_INTERVAL_MS = 1500L
         private const val REQUIRED_STABLE_FRAMES = 2
         private const val MIN_LEVEL_CONFIDENCE = 0.25f
         private const val AUTO_CHANNEL = "brawl_autoplay"

@@ -210,7 +210,18 @@ class GameAccessibilityService : AccessibilityService() {
         val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }
         stop.contentDescription = "Остановить автоигру"
         val learn = button("Память") { showTrainingMemory() }
-        val uploadLog = button("Лог↑") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+        val uploadLog = button("Лог↑") {
+            try {
+                val intent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra("upload_diagnostic_log", true)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                AiDiagnosticLog.add("ОШИБКА открытия загрузчика лога: ${e.javaClass.simpleName}: ${e.message}")
+                Toast.makeText(this, "Не удалось открыть окно отправки лога", Toast.LENGTH_LONG).show()
+            }
+        }
         uploadLog.contentDescription = "Отправить диагностический журнал в GitHub"
         learn.contentDescription = "Просмотр и удаление памяти обучения"
         val info = button("4×4") {
@@ -399,42 +410,16 @@ class GameAccessibilityService : AccessibilityService() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         actions.addView(customButton)
-        val emptyConfirmation = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            setBackgroundColor(0xFF343E49.toInt())
-            addView(TextView(this@GameAccessibilityService).apply {
-                text = "Подтвердить: клетка ${target.index + 1} действительно пустая? Образец будет сохранён как пустота. Если там крыса — нажми «Отмена»."
-                textSize = 11f
-                setTextColor(0xFFFFFFFF.toInt())
-            })
-            val confirmActions = LinearLayout(this@GameAccessibilityService).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-            confirmActions.addView(Button(this@GameAccessibilityService).apply {
-                text = "Да, пусто"
-                isAllCaps = false
-                setOnClickListener { save(0, explicitlyConfirmedEmpty = true) }
-            }, LinearLayout.LayoutParams(0, dp(40), 1f))
-            confirmActions.addView(Button(this@GameAccessibilityService).apply {
-                text = "Отмена"
-                isAllCaps = false
-                setOnClickListener { emptyConfirmation.visibility = View.GONE }
-            }, LinearLayout.LayoutParams(0, dp(40), 1f))
-            addView(confirmActions)
-        }
         actions.addView(Button(this).apply {
             text = "Это пустая клетка"; isAllCaps = false
             minHeight = dp(30); minimumHeight = dp(30); minWidth = dp(0)
             setPadding(dp(6), 0, dp(6), 0)
             setOnClickListener {
-                emptyConfirmation.visibility = View.VISIBLE
-                AiDiagnosticLog.add("ОБУЧЕНИЕ: пользователь запросил подтверждение пустоты для cell=${target.index + 1}")
+                AiDiagnosticLog.add("ОБУЧЕНИЕ: пользователь подтвердил пустую клетку одним нажатием; cell=${target.index + 1}")
+                save(0, explicitlyConfirmedEmpty = true)
             }
         })
         box.addView(actions)
-        box.addView(emptyConfirmation)
         val customRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
         val levelInput = EditText(this).apply {
             hint = "0–999"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true); textSize = 14f

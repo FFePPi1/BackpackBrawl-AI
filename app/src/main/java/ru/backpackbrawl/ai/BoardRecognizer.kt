@@ -127,14 +127,15 @@ object BoardRecognizer {
     }
 
     /** Persist multiple examples per class. User labels: 0=empty, 1..5=rat levels 0..4. */
-    fun saveUserVisualTemplate(context: Context, cellIndex: Int, label: Int): Boolean {
-        val cell = latestBoard.getOrNull(cellIndex) ?: return false
-        if (cell.features.size != 40 || label !in 0..1000) return false
+    fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int): Boolean {
+        // Save the exact feature vector shown in the prompt. Do not read latestBoard
+        // here: capture frames continue arriving while the user is answering.
+        if (features.size != 40 || label !in 0..1000 || features.any { !it.isFinite() }) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         val key = "user_visual_templates_$label"
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }
-        val sample = cell.features.joinToString(",")
-        val updated = (samples.filterNot { it == sample } + sample).takeLast(8)
+        val sample = features.joinToString(",")
+        val updated = (samples.filterNot { it == sample } + sample).takeLast(12)
         prefs.edit().putString(key, updated.joinToString("|")).apply()
         return true
     }
@@ -181,7 +182,10 @@ object BoardRecognizer {
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.drop(1).firstOrNull { it.first != best.first }
-        if (best.second > 0.34f || (second != null && second.second - best.second < 0.035f)) return null
+        // Rat sprites animate and can shift slightly between captured frames.
+        // Keep a useful tolerance for a learned class, while still rejecting a
+        // genuinely ambiguous match against another saved level.
+        if (best.second > 0.50f || (second != null && second.second - best.second < 0.012f)) return null
         return best.first to best.second
     }
 
@@ -253,7 +257,7 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.34f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
                 val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind

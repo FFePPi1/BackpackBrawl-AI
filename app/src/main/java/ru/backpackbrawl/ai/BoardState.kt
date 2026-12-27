@@ -141,15 +141,22 @@ object MovePlanner {
             return value
         }
         var total = 0.0
+        var worst = Double.POSITIVE_INFINITY
         for (index in cells.indices) {
             if (Thread.currentThread().isInterrupted) return evaluate(cells)
             if (cells[index] == EMPTY) {
                 val spawned = cells.copyOf()
                 spawned[index] = BASE_RAT_LEVEL
-                total += bestValue(spawned, depth, depthLimit, cache)
+                val outcome = bestValue(spawned, depth, depthLimit, cache)
+                total += outcome
+                if (outcome < worst) worst = outcome
             }
         }
-        val value = total / emptyCount
+        // Risk-sensitive Expectimax: optimize the average spawn outcome while
+        // reserving weight for the worst spawn position, so a fragile board is
+        // not chosen just because most random spawns happen to be harmless.
+        val expected = total / emptyCount
+        val value = expected * EXPECTED_OUTCOME_WEIGHT + worst * WORST_CASE_WEIGHT
         cache[key] = value
         return value
     }
@@ -171,20 +178,23 @@ object MovePlanner {
         return value
     }
 
-    /** Allocation-light row/column heuristic; no temporary Lists or per-line sorting. */
+    /**
+     * Survival-oriented board evaluation. Empty cells and available directions
+     * have explicit value; the old fourth-power tile penalty could outweigh
+     * space and merge opportunities by several orders of magnitude.
+     */
     private fun evaluate(cells: IntArray): Double {
         var maxLevel = -1
         var emptyCount = 0
         for (value in cells) {
             if (value == EMPTY) emptyCount++ else if (value >= 0 && value > maxLevel) maxLevel = value
         }
+
         val scale = maxOf(15, maxLevel).toDouble()
-        var score = emptyCount * EMPTY_REWARD
-        if (maxLevel >= 0 && CORNER_INDICES.any { cells[it] == maxLevel }) score += CORNER_REWARD
-        var mergeRuns = 0.0
+        var mergePairs = 0.0
         var monotonicityPenalty = 0.0
-        var tileMassPenalty = 0.0
         val packed = DoubleArray(4)
+
         for (axis in 0..1) for (line in 0..3) {
             var count = 0
             for (offset in 0..3) {
@@ -192,34 +202,70 @@ object MovePlanner {
                 val level = cells[index]
                 if (level >= 0) packed[count++] = 15.0 * level.toDouble() / scale
             }
+
             var increasing = 0.0
             var decreasing = 0.0
             for (i in 0 until count - 1) {
                 val a = packed[i]
                 val b = packed[i + 1]
-                if (a == b) mergeRuns += 1.0
-                val a4 = a * a * a * a
-                val b4 = b * b * b * b
-                if (a > b) increasing += a4 - b4 else decreasing += b4 - a4
+                if (a == b) mergePairs += 1.0
+                val delta = (a - b) * (a - b)
+                if (a > b) increasing += delta else decreasing += delta
             }
             monotonicityPenalty += minOf(increasing, decreasing)
-            for (i in 0 until count) tileMassPenalty += Math.pow(packed[i], SUM_POWER)
         }
-        return score + mergeRuns * MERGE_REWARD + mergeRuns * ADJACENCY_REWARD -
-            monotonicityPenalty * MONOTONICITY_WEIGHT - tileMassPenalty * SUM_WEIGHT
+
+        var mobility = 0
+        for (direction in MoveDirection.values()) {
+            if (hasLegalMove(cells, direction)) mobility++
+        }
+
+        var score = emptyCount * EMPTY_REWARD +
+            emptyCount * emptyCount * EMPTY_SQUARE_REWARD +
+            mergePairs * MERGE_REWARD +
+            mobility * MOBILITY_REWARD -
+            monotonicityPenalty * MONOTONICITY_WEIGHT
+
+        if (maxLevel >= 0 && CORNER_INDICES.any { cells[it] == maxLevel }) score += CORNER_REWARD
+        if (mobility == 0) score -= DEAD_END_PENALTY
+        return score
     }
 
+    /** Tests whether compression or an equal pair would change at least one line. */
+    private fun hasLegalMove(cells: IntArray, direction: MoveDirection): Boolean {
+        for (line in 0 until 4) {
+            var previous = EMPTY
+            var gapSeen = false
+            for (offset in 0 until 4) {
+                val index = when (direction) {
+                    MoveDirection.LEFT -> line * 4 + offset
+                    MoveDirection.RIGHT -> line * 4 + 3 - offset
+                    MoveDirection.UP -> offset * 4 + line
+                    MoveDirection.DOWN -> (3 - offset) * 4 + line
+                }
+                val value = cells[index]
+                if (value == EMPTY) {
+                    if (previous != EMPTY) gapSeen = true
+                } else {
+                    if (gapSeen || previous == value) return true
+                    previous = value
+                }
+            }
+        }
+        return false
+    }
     private const val EMPTY = Int.MIN_VALUE
     private const val BASE_RAT_LEVEL = 0
     private const val NORMAL_DEPTH = 2
     private const val CROWD_DEPTH = 3
-    private const val EMPTY_REWARD = 2_700.0
-    private const val MERGE_REWARD = 1_200.0
-    private const val ADJACENCY_REWARD = 700.0
-    private const val MONOTONICITY_WEIGHT = 47.0
-    private const val SUM_POWER = 3.5
-    private const val SUM_WEIGHT = 11.0
-    private const val CORNER_REWARD = 1_100.0
+    private const val EMPTY_REWARD = 10_000.0
+    private const val EMPTY_SQUARE_REWARD = 1_000.0
+    private const val MERGE_REWARD = 4_000.0
+    private const val MONOTONICITY_WEIGHT = 22.0
+    private const val MOBILITY_REWARD = 2_500.0
+    private const val EXPECTED_OUTCOME_WEIGHT = 0.75
+    private const val WORST_CASE_WEIGHT = 0.25
+    private const val CORNER_REWARD = 4_000.0
     private const val DEAD_END_PENALTY = 200_000.0
     private val CORNER_INDICES = intArrayOf(0, 3, 12, 15)
 }

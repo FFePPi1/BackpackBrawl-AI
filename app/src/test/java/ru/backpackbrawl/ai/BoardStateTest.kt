@@ -115,6 +115,29 @@ class BoardStateTest {
         assertEquals(high + 1, result.board[0,0])
     }
 
+
+    @Test fun optimizedSearchSimulatorMatchesTheGameSimulatorOnRandomBoards() {
+        val random = kotlin.random.Random(20261227)
+        repeat(500) {
+            val board = BoardState(List(16) {
+                when (random.nextInt(5)) {
+                    0, 1 -> null
+                    else -> random.nextInt(0, 30)
+                }
+            })
+            for (direction in MoveDirection.values()) {
+                val expected = board.move(direction)
+                val actual = MovePlanner.searchTransitionForTest(board, direction)
+                assertEquals("Board mismatch for $direction on $board", expected.board.cells,
+                    actual.cells.map { if (it == Int.MIN_VALUE) null else it })
+                assertEquals("Merge count mismatch for $direction on $board", expected.merges, actual.merges)
+                assertEquals("Changed flag mismatch for $direction on $board", expected.changed, actual.changed)
+                assertEquals("Mobility mismatch for $direction on $board", expected.changed,
+                    MovePlanner.searchLegalityForTest(board, direction))
+            }
+        }
+    }
+
     @Test fun plannerReturnsOnlyLegalMovesAcrossRandomBoards() {
         val random = kotlin.random.Random(20261226)
         repeat(100) {

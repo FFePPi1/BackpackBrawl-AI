@@ -318,8 +318,13 @@ class AutoPlayController(
         expectedBoardAfterMove = plan.result.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
         if (!service.swipe(plan.direction.name)) {
-            stop("Свайп не принят Android. Автоигра остановлена без повторной попытки.")
-            return
+            moveRetryCount = 1
+            if (!service.swipe(plan.direction.name)) {
+                waitingForMove = true
+                moveDeadline = Long.MAX_VALUE
+                publishStatus("Android не принял свайп с первого раза и отклонил повтор. Сеанс не остановлен; жду следующие кадры.")
+                return
+            }
         }
         waitingForMove = true
         movesMade++

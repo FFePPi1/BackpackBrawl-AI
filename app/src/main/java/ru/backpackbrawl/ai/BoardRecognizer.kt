@@ -202,10 +202,10 @@ object BoardRecognizer {
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.drop(1).firstOrNull { it.first != best.first }
-        // Rat sprites animate and can shift slightly between captured frames.
-        // Keep a useful tolerance for a learned class, while still rejecting a
-        // genuinely ambiguous match against another saved level.
-        if (best.second > 0.50f || (second != null && second.second - best.second < 0.012f)) return null
+        // Compare cumulative color distributions (earth-mover style), not exact
+        // histogram bins. Small animation/lighting changes should not make a known rat
+        // become unknown again after it moves to another cell.
+        if (best.second > 0.22f || (second != null && second.second - best.second < 0.035f)) return null
         return best.first to best.second
     }
 
@@ -277,7 +277,7 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.22f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
                 val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
@@ -545,12 +545,20 @@ object BoardRecognizer {
 
     private fun visualColorDistance(a: List<Float>, b: List<Float>): Float {
         if (a.size != 40 || b.size != 40) return Float.MAX_VALUE
-        var distance = 0f
-        for (i in 0 until 24) {
-            val x = a[i]; val y = b[i]
-            distance += (x - y) * (x - y) / (x + y + 0.0001f)
+        var total = 0f
+        for (channel in 0..2) {
+            var cumulativeA = 0f
+            var cumulativeB = 0f
+            var channelDistance = 0f
+            for (bin in 0..6) {
+                val index = channel * 8 + bin
+                cumulativeA += a[index]
+                cumulativeB += b[index]
+                channelDistance += kotlin.math.abs(cumulativeA - cumulativeB)
+            }
+            total += channelDistance / 7f
         }
-        return distance
+        return total / 3f
     }
 
     private fun featureDistance(a: List<Float>, b: List<Float>): Float {

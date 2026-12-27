@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.Executors
 
 /**
  * Conservative closed-loop controller. It only acts on a stable, fully decoded board,
@@ -20,6 +21,12 @@ class AutoPlayController(
 ) {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
+    // Search runs away from the UI/capture loop so a deeper decision cannot freeze Android.
+    private val plannerExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "backpack-ai-planner").apply { isDaemon = true }
+    }
+    @Volatile private var planning = false
+    private var planningGeneration = 0L
     @Volatile private var running = false
     @Volatile private var waitingForTraining = false
     private var stableFingerprint: List<Long> = emptyList()
@@ -84,6 +91,8 @@ class AutoPlayController(
         // Freeze the selected package for this session. The picker cannot redirect active swipes.
         targetGamePackage = selectedGamePackage
         running = true
+        planningGeneration++
+        planning = false
         stableFingerprint = emptyList()
         stableFrames = 0
         waitingForMove = false
@@ -109,6 +118,8 @@ class AutoPlayController(
 
     fun stop(message: String = "Автоигра остановлена.") {
         running = false
+        planningGeneration++ // Ignore any result still being calculated in the background.
+        planning = false
         waitingForTraining = false
         handler.removeCallbacks(tickTask)
         waitingForMove = false
@@ -181,7 +192,7 @@ class AutoPlayController(
     }
 
     private fun tick() {
-        if (waitingForTraining) return
+        if (waitingForTraining || planning) return
         if (GameAccessibilityService.instance == null) {
             stop("Автоигра остановлена: служба специальных возможностей отключена.")
             return
@@ -320,9 +331,62 @@ class AutoPlayController(
             return
         }
 
-        val plan = AiEngine(appContext).chooseMove(decoded, rejectedDirections.toSet())
-        if (plan == null) {
-            stop(if (decoded.legalMoves().isEmpty()) "Ходов нет: проверены все четыре направления. Поле может быть заполнено — это само по себе не считается поражением." else "Ни одно из оставшихся направлений не изменило поле. Не отправляю повторный бесполезный свайп; проверь распознавание клеток и калибровку.")
+        startBackgroundPlanning(decoded, fingerprint)
+    }
+
+    /**
+     * Run the search on a dedicated worker. The result is accepted only if the
+     * exact logical board is still on screen when the worker finishes.
+     */
+    private fun startBackgroundPlanning(board: BoardState, sourceFingerprint: List<Long>) {
+        if (planning) return
+        planning = true
+        val generation = ++planningGeneration
+        val excluded = rejectedDirections.toSet()
+        publishStatus("Анализирую варианты хода в фоне…")
+        plannerExecutor.execute {
+            val result = runCatching { AiEngine(appContext).chooseMove(board, excluded) }
+            handler.post {
+                if (!running || generation != planningGeneration) return@post
+                planning = false
+                val latest = BoardRecognizer.latestSnapshot
+                if (latest == null || latest.fingerprint != sourceFingerprint) {
+                    stableFingerprint = emptyList()
+                    stableFrames = 0
+                    publishStatus("Поле изменилось во время расчёта. Отбросил старый план и пересчитываю по свежему кадру.")
+                    return@post
+                }
+                val plan = result.getOrElse { error ->
+                    publishStatus("Ошибка расчёта хода: ${error.message ?: error.javaClass.simpleName}. Повторяю анализ.")
+                    stableFingerprint = emptyList()
+                    stableFrames = 0
+                    return@post
+                }
+                if (plan == null) {
+                    stop(if (board.legalMoves().isEmpty()) "Ходов нет: проверены все четыре направления. Поле может быть заполнено — это само по себе не считается поражением." else "Все оставшиеся варианты исключены после проверки. Не отправляю свайп вслепую.")
+                    return@post
+                }
+                executeValidatedPlan(board, sourceFingerprint, plan)
+            }
+        }
+    }
+
+    /** Last safety gate: never send a swipe unless our own simulator proves it changes this board. */
+    private fun executeValidatedPlan(
+        board: BoardState,
+        sourceFingerprint: List<Long>,
+        plan: PlannedMove
+    ) {
+        val simulated = board.move(plan.direction)
+        val latest = BoardRecognizer.latestSnapshot
+        if (latest == null || latest.fingerprint != sourceFingerprint ||
+            !simulated.changed || simulated != plan.result ||
+            plan.direction !in board.legalMoves() ||
+            plan.direction in rejectedDirections
+        ) {
+            stableFingerprint = emptyList()
+            stableFrames = 0
+            publishStatus("Защитная проверка отклонила ход: направление не подтверждено текущим полем. Свайв не отправлен; пересчитываю.")
             return
         }
         val service = GameAccessibilityService.instance
@@ -330,32 +394,31 @@ class AutoPlayController(
             stop("Автоигра остановлена: служба специальных возможностей отключена.")
             return
         }
-        val mergeTargets = plan.result.mergedIndices.mapNotNull { index ->
-            plan.result.board.cells[index]?.let { index to it }
+        val mergeTargets = simulated.mergedIndices.mapNotNull { index ->
+            simulated.board.cells[index]?.let { index to it }
         }
-        beforeFingerprint = fingerprint
+        beforeFingerprint = sourceFingerprint
         moveRetryCount = 0
         lastMoveDirection = plan.direction
         pendingMerges = mergeTargets
-        expectedBoardAfterMove = plan.result.board
+        expectedBoardAfterMove = simulated.board
         moveDeadline = System.currentTimeMillis() + MOVE_TIMEOUT_MS
+        waitingForMove = true
         if (!service.swipe(plan.direction.name)) {
-            moveRetryCount = 1
             if (!service.swipe(plan.direction.name)) {
-                waitingForMove = true
                 moveRetryCount = 0
                 moveDeadline = System.currentTimeMillis() + 1200L
-                publishStatus("Android не принял свайп с двух попыток. Автоигра сама проверит состояние и повторит отправку.")
+                publishStatus("Android не принял свайп. Жду новый кадр и пересчитаю ход; повторять неподтверждённое направление не буду.")
                 return
             }
         }
-        waitingForMove = true
         movesMade++
         appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).edit()
             .putInt("autoplay_moves", movesMade)
             .putString("autoplay_last_direction", plan.direction.name)
+            .putString("autoplay_predicted_board", simulated.board.cells.joinToString(",") { it?.toString() ?: "." })
             .apply()
-        publishStatus("Ход #$movesMade: ${plan.direction.name}. Слияний по модели: ${plan.result.merges}. Жду фактический результат…")
+        publishStatus("Ход #$movesMade: ${plan.direction.name}. Проверка модели пройдена; слияний: ${simulated.merges}. Жду фактическое поле…")
     }
 
     /** Never repeat a direction that left the same board unchanged. Re-plan from the live frame. */

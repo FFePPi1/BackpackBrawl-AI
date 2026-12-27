@@ -631,9 +631,10 @@ object BoardRecognizer {
     }
 
     /**
-     * The game's own evolution strip is a built-in labeled reference set:
-     * two rows of five sprites, ordered from level 0 to level 9.
-     * Coordinates are derived from the one-time 4x4 calibration, not fixed pixels.
+     * The in-game evolution guide is two rows of five sprites, ordered 0..4
+     * on the first row and 5..9 on the second. Sample both rows; the old
+     * single-row offset landed between them and could label the wrong sprite.
+     * Coordinates are derived from the one-time 4x4 calibration.
      */
     private fun loadGuideTemplates(
         pixels: ByteBuffer,
@@ -651,21 +652,19 @@ object BoardRecognizer {
         val boardBottom = ys.max() + cellH * 0.5f
         val firstX = boardLeft + cellW * 0.42f
         val columnStep = cellW * 0.68f
-        // The current game screen shows one five-stage evolution strip below
-        // the board. The upper area can contain a transient toast, so do not
-        // interpret it as a second row of rat examples.
-        val guideY = boardBottom + cellH * 1.50f
+        val firstRowY = boardBottom + cellH * 1.08f
+        val rowStep = cellH * 0.58f
         val guideW = cellW * 0.68f
-        val guideH = cellH * 0.72f
+        val guideH = cellH * 0.62f
         val result = LinkedHashMap<Int, List<Float>>()
-        for (column in 0..4) {
+        for (row in 0..1) for (column in 0..4) {
             val cx = firstX + column * columnStep
-            val cy = guideY
+            val cy = firstRowY + row * rowStep
             if (cx - guideW * 0.46f < 0f || cx + guideW * 0.46f >= imageWidth ||
                 cy - guideH * 0.46f < 0f || cy + guideH * 0.46f >= imageHeight) continue
             val sample = sampleCell(pixels, imageWidth, imageHeight, rowStride, pixelStride, cx, cy, guideW, guideH)
             if (sample.largestForegroundComponent >= 2 && sample.features.size == 40) {
-                result[column] = sample.features
+                result[row * 5 + column] = sample.features
             }
         }
         return result

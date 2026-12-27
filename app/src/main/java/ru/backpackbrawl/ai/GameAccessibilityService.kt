@@ -596,23 +596,52 @@ class GameAccessibilityService : AccessibilityService() {
         if (!accepted) forwardingCalibrationTap = false
     }
 
-    fun swipe(direction: String, duration: Long = 220L): Boolean {
+    fun swipe(direction: String, duration: Long = 320L): Boolean {
         val raw = getSharedPreferences("brawl_ai", Context.MODE_PRIVATE).getString("grid_points", null) ?: return false
         val pts = raw.split(";").mapNotNull { s -> s.split(",").takeIf { it.size == 2 }?.let { it[0].toFloatOrNull()?.let { x -> it[1].toFloatOrNull()?.let { y -> x to y } } } }
         if (pts.size != 16 || direction !in setOf("LEFT", "RIGHT", "UP", "DOWN")) return false
-        val left = pts.minOf { it.first }; val right = pts.maxOf { it.first }
-        val top = pts.minOf { it.second }; val bottom = pts.maxOf { it.second }
-        val cx = (left + right) / 2f; val cy = (top + bottom) / 2f
-        val insetX = (right-left)*0.43f; val insetY = (bottom-top)*0.43f
-        val (sx,sy,ex,ey) = when(direction) {
-            "LEFT" -> floatArrayOf(cx+insetX,cy,cx-insetX,cy)
-            "RIGHT" -> floatArrayOf(cx-insetX,cy,cx+insetX,cy)
-            "UP" -> floatArrayOf(cx,cy+insetY,cx,cy-insetY)
-            else -> floatArrayOf(cx,cy-insetY,cx,cy+insetY)
+
+        // Follow the calibrated grid axes instead of assuming the board is perfectly
+        // horizontal/vertical. Average the two middle rows/columns to stay on the board.
+        fun midpoint(a: Pair<Float, Float>, b: Pair<Float, Float>) =
+            (a.first + b.first) / 2f to (a.second + b.second) / 2f
+        val (sx, sy, ex, ey) = when (direction) {
+            "LEFT" -> {
+                val start = midpoint(pts[7], pts[11])
+                val end = midpoint(pts[4], pts[8])
+                floatArrayOf(start.first, start.second, end.first, end.second)
+            }
+            "RIGHT" -> {
+                val start = midpoint(pts[4], pts[8])
+                val end = midpoint(pts[7], pts[11])
+                floatArrayOf(start.first, start.second, end.first, end.second)
+            }
+            "UP" -> {
+                val start = midpoint(pts[13], pts[14])
+                val end = midpoint(pts[1], pts[2])
+                floatArrayOf(start.first, start.second, end.first, end.second)
+            }
+            else -> {
+                val start = midpoint(pts[1], pts[2])
+                val end = midpoint(pts[13], pts[14])
+                floatArrayOf(start.first, start.second, end.first, end.second)
+            }
         }
-        val path = Path().apply { moveTo(sx,sy); lineTo(ex,ey) }
-        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,duration)).build()
-        return dispatchGesture(gesture, null, null)
+        val path = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+            .build()
+        AiDiagnosticLog.add(
+            "СВАЙП: $direction start=(${sx.toInt()},${sy.toInt()}) end=(${ex.toInt()},${ey.toInt()}) duration=${duration}ms"
+        )
+        return dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                AiDiagnosticLog.add("СВАЙП Android: $direction завершён")
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                AiDiagnosticLog.add("СВАЙП Android: $direction отменён")
+            }
+        }, Handler(Looper.getMainLooper()))
     }
 
     override fun onDestroy() {

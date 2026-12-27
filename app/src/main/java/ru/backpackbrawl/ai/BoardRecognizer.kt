@@ -375,6 +375,11 @@ object BoardRecognizer {
         val observations = pts.mapIndexed { index, (x, y) ->
             val rawSample = sampleCell(pixels, image.width, image.height, rowStride, pixelStride, x, y, cellW, cellH)
             val sample = refineAgainstEmptyBaseline(prefs, index, rawSample)
+            if (latestCaptureCount % 10L == 0L) {
+                val rawConfidence = "%.2f".format(java.util.Locale.US, rawSample.confidence)
+                val refinedConfidence = "%.2f".format(java.util.Locale.US, sample.confidence)
+                AiDiagnosticLog.add("КЛЕТКА cell=" + (index + 1) + ": raw=" + rawSample.kind + "/" + rawConfidence + " refined=" + sample.kind + "/" + refinedConfidence + " fg=" + sample.foregroundCount + " component=" + sample.largestForegroundComponent)
+            }
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
             if (userMatch != null) {
                 val label = userMatch.first
@@ -552,20 +557,12 @@ object BoardRecognizer {
             }
             largestComponent = maxOf(largestComponent, componentSize)
         }
-        // In this game empty slots use a dark brown tile, while occupied slots
-        // have a clearly lighter inset card behind the rat. Use that large-area
-        // contrast first: sprite-edge noise alone was making dark empty slots look
-        // occupied on the first frame.
+        // Do not infer occupancy from the tile's average brightness.
+        // Empty board slots can be bright on some themes/scales, and the old
+        // mean > 92 shortcut classified an entire bright empty tile as a rat.
+        // Occupancy must be supported by a connected foreground sprite shape.
         when {
-            mean < 62.0 -> {
-                kind = CellKind.EMPTY
-                confidence = 0.88f
-            }
-            mean > 92.0 -> {
-                kind = CellKind.OCCUPIED
-                confidence = 0.78f
-            }
-            foregroundCount >= 9 || largestComponent >= 5 -> {
+            foregroundCount >= 9 && largestComponent >= 5 -> {
                 kind = CellKind.OCCUPIED
                 confidence = (0.60f + (maxOf(foregroundCount, largestComponent) - 5) / 32f).coerceIn(0.60f, 0.95f)
             }
@@ -582,8 +579,8 @@ object BoardRecognizer {
                 confidence = 0.58f
             }
             variance > 190.0 || contrast > 70 -> {
-                kind = CellKind.OCCUPIED
-                confidence = 0.58f
+                kind = CellKind.UNKNOWN
+                confidence = 0f
             }
             else -> {
                 kind = CellKind.UNKNOWN

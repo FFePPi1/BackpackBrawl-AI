@@ -13,7 +13,7 @@ object AiDiagnosticLog {
 
     fun add(message: String) {
         synchronized(lock) {
-            entries.addLast("[\${formatter.get().format(Date())}] $message")
+            entries.addLast("[${formatter.get().format(Date())}] $message")
             while (entries.size > MAX_ENTRIES) entries.removeFirst()
         }
     }

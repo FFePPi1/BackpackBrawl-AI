@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AiDiagnosticLog.clear()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -156,6 +157,7 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
+        addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
             val lastFrameAge = if (BoardRecognizer.latestCaptureAtMs > 0L)
@@ -188,6 +190,53 @@ class MainActivity : Activity() {
                 window.decorView.post { showCaptureDiagnostics() }
             }
         }
+    }
+
+    private fun showAiJournal() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 8, 20, 8)
+        }
+        val logView = TextView(this).apply {
+            textSize = 12f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            text = AiDiagnosticLog.snapshot().ifBlank {
+                "Журнал пока пуст. Запусти автоигру — здесь появятся распознанное поле, варианты, выбранный ход и причины остановки."
+            }
+        }
+        content.addView(logView)
+        val scroll = ScrollView(this).apply {
+            addView(content)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.62f).toInt()
+            )
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Журнал ИИ")
+            .setView(scroll)
+            .setNeutralButton("Скопировать весь лог", null)
+            .setNegativeButton("Очистить лог", null)
+            .setPositiveButton("Закрыть", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val log = AiDiagnosticLog.snapshot()
+                if (log.isBlank()) toast("Журнал пуст")
+                else {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI log", log))
+                    toast("Весь журнал скопирован")
+                }
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                AiDiagnosticLog.clear()
+                logView.text = "Журнал очищен. Новые события появятся здесь."
+                toast("Журнал очищен")
+            }
+        }
+        dialog.show()
     }
 
     private fun startCaptureDiagnostic() {

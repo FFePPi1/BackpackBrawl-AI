@@ -227,6 +227,12 @@ class AutoPlayController(
                 } else publishStatus("Ход отправлен. Жду завершения анимации и появления новой крысы…")
                 return
             }
+            if (board.any { it.kind == CellKind.UNKNOWN || (it.kind == CellKind.OCCUPIED && it.level == null) }) {
+                waitingForTraining = true
+                publishStatus("После свайпа есть нераспознанная крыса. Жду уточнение и продолжу этот же ход.")
+                GameAccessibilityService.instance?.showTrainingPrompt()
+                return
+            }
             val expected = expectedBoardAfterMove
             if (expected == null || !matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())) {
                 stop("Автоигра остановлена: фактическое поле не совпало с ожидаемым результатом хода. Обучение пропущено, чтобы не записать неверный уровень.")

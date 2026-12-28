@@ -1087,8 +1087,8 @@ object BoardRecognizer {
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.getOrNull(1)?.second ?: Float.MAX_VALUE
         val margin = second - best.second
-        if (best.second > 0.34f || margin < 0.045f) return null
-        return best.first to (1f - best.second / 0.34f).coerceIn(0f, 1f)
+        if (best.second > 0.48f || margin < 0.06f) return null
+        return best.first to (1f - best.second / 0.48f).coerceIn(0f, 1f)
     }
 
     private fun silhouetteMaskDistance(a: List<Float>, b: List<Float>): Float {

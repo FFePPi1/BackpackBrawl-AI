@@ -413,9 +413,12 @@ object BoardRecognizer {
             }
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
             val normalMatch = matchLevel(sample.features, templates)
-            val silhouetteMatch = matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
             val isDarkSilhouette = isDarkRatAppearance(sample.features) &&
                 sample.foregroundCount >= 3 && sample.largestForegroundComponent >= 2
+            // A very close manual sample is an explicit user label and takes priority
+            // over a generic bundled silhouette reference.
+            val silhouetteMatch = if (userMatch != null && userMatch.second <= 0.18f) null
+                else matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
             // Black locked forms have nearly identical RGB histograms. Their outline mask
             // is a stronger identifier than color; if it is ambiguous, keep the level
             // unknown and let the existing one-time training prompt ask the user.
@@ -424,6 +427,13 @@ object BoardRecognizer {
                 isDarkSilhouette && normalMatch != null && normalMatch.first < 9 &&
                     normalMatch.second < 0.60f -> null
                 else -> normalMatch
+            }
+            if (isDarkSilhouette && latestCaptureCount % 10L == 0L) {
+                AiDiagnosticLog.add(
+                    "СИЛУЭТ cell=${index + 1}; maskMass=${"%.2f".format(java.util.Locale.US, sample.silhouetteMask.sum())}; " +
+                        "match=${silhouetteMatch?.first ?: "неоднозначно"}; " +
+                        "confidence=${"%.2f".format(java.util.Locale.US, silhouetteMatch?.second ?: 0f)}"
+                )
             }
             // Prefer the closer visual example. A newly learned deterministic post-swipe
             // sample must be able to correct an older, broader manual visual match.
@@ -775,7 +785,7 @@ object BoardRecognizer {
             distance >= 0.07f && sample.foregroundCount >= 4 && sample.largestForegroundComponent >= 3 ->
                 Sample(CellKind.OCCUPIED, fingerprint(CellKind.OCCUPIED, sample.features),
                     ((distance - 0.07f) / 0.15f).coerceIn(0.55f, 0.95f), sample.features,
-                    sample.foregroundCount, sample.largestForegroundComponent)
+                    sample.foregroundCount, sample.largestForegroundComponent, sample.silhouetteMask)
             else -> sample
         }
     }

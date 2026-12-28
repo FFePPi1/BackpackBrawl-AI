@@ -37,6 +37,7 @@ object BoardRecognizer {
     @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
     @Volatile private var cachedRatTemplates: Map<Int, List<List<Float>>> = emptyMap()
     @Volatile private var cachedUserTemplates: Map<Int, List<List<Float>>> = emptyMap()
+    @Volatile private var cachedUserSilhouetteMasks: Map<Int, List<List<Float>>> = emptyMap()
     @Volatile private var cachedBundledGuideTemplates: Map<Int, Pair<List<Float>, List<Float>>>? = null
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
@@ -162,7 +163,7 @@ object BoardRecognizer {
      * the normal rat-level matcher. This lets it remain recognizable after a
      * swipe even when the stricter user-template distance is exceeded.
      */
-    fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int, cellIndex: Int = -1): Boolean {
+    fun saveUserVisualTemplate(context: Context, features: List<Float>, label: Int, cellIndex: Int = -1, silhouetteMask: List<Float> = emptyList()): Boolean {
         // Save the exact feature vector shown in the prompt. Do not read latestBoard
         // here: capture frames continue arriving while the user is answering.
         if (features.size != 40 || label !in 0..1000 || features.any { !it.isFinite() }) return false
@@ -185,6 +186,15 @@ object BoardRecognizer {
         }
         var ratSampleCount = 0
         if (label >= 1) {
+            // Keep a separate outline sample as well: black silhouettes can share
+            // nearly identical RGB histograms, but their foreground shapes differ.
+            if (silhouetteMask.size == 16 && silhouetteMask.all { it.isFinite() }) {
+                val maskKey = "user_visual_mask_templates_$label"
+                val maskSamples = (prefs.getString(maskKey, "") ?: "").split("|").filter { it.isNotBlank() }
+                val maskSample = silhouetteMask.joinToString(",")
+                editor.putString(maskKey, (maskSamples.filterNot { it == maskSample } + maskSample)
+                    .takeLast(MAX_SAMPLES_PER_LEVEL).joinToString("|"))
+            }
             // UI level 0 (the brown rat) is stored as user label 1 and rat_template_0.
             // Label 0 is reserved exclusively for an explicitly confirmed EMPTY cell.
             val ratLevel = label - 1
@@ -218,6 +228,7 @@ object BoardRecognizer {
             key == "rat_template_levels" ||
                 key.startsWith("rat_template_") ||
                 key.startsWith("user_visual_templates_") ||
+                key.startsWith("user_visual_mask_templates_") ||
                 key == "guide_templates_seen" ||
                 key == "guide_levels_seen" ||
                 key == "unmatched_rat_cells"
@@ -245,7 +256,11 @@ object BoardRecognizer {
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
         if (sampleIndex !in samples.indices) return false
         samples.removeAt(sampleIndex)
-        prefs.edit().putString(key, samples.joinToString("|")).apply()
+        val maskKey = "user_visual_mask_templates_$label"
+        val masks = (prefs.getString(maskKey, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
+        if (sampleIndex in masks.indices) masks.removeAt(sampleIndex)
+        prefs.edit().putString(key, samples.joinToString("|"))
+            .putString(maskKey, masks.joinToString("|")).apply()
         invalidateTemplateCache(prefs)
         return true
     }
@@ -253,7 +268,8 @@ object BoardRecognizer {
     fun deleteUserTemplates(context: Context, label: Int): Boolean {
         if (label !in 0..1000) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-        prefs.edit().remove("user_visual_templates_$label").apply()
+        prefs.edit().remove("user_visual_templates_$label")
+            .remove("user_visual_mask_templates_$label").apply()
         invalidateTemplateCache(prefs)
         return true
     }
@@ -268,6 +284,35 @@ object BoardRecognizer {
             }
             if (samples.isEmpty()) null else label to samples
         }.toMap()
+    }
+
+    private fun loadUserSilhouetteMasksUncached(
+        prefs: android.content.SharedPreferences
+    ): Map<Int, List<List<Float>>> {
+        return prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith("user_visual_mask_templates_")) return@mapNotNull null
+            val label = key.removePrefix("user_visual_mask_templates_").toIntOrNull()
+                ?.takeIf { it in 1..1000 } ?: return@mapNotNull null
+            val samples = (prefs.getString(key, "") ?: "").split("|").mapNotNull { sample ->
+                sample.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 16 }
+            }
+            if (samples.isEmpty()) null else label to samples
+        }.toMap()
+    }
+
+    private fun matchUserSilhouetteMask(
+        mask: List<Float>,
+        templates: Map<Int, List<List<Float>>>
+    ): Pair<Int, Float>? {
+        if (mask.size != 16 || templates.isEmpty()) return null
+        val ranked = templates.mapNotNull { (label, samples) ->
+            val distance = samples.minOfOrNull { silhouetteMaskDistance(mask, it) } ?: return@mapNotNull null
+            label to distance
+        }.sortedBy { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        val second = ranked.getOrNull(1)?.second ?: Float.MAX_VALUE
+        if (best.second > 0.34f || second - best.second < 0.045f) return null
+        return best.first to (1f - best.second / 0.34f).coerceIn(0f, 1f)
     }
 
     private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>, cellIndex: Int = -1): Pair<Int, Float>? {
@@ -411,13 +456,17 @@ object BoardRecognizer {
                 val refinedConfidence = "%.2f".format(java.util.Locale.US, sample.confidence)
                 AiDiagnosticLog.add("КЛЕТКА cell=" + (index + 1) + ": raw=" + rawSample.kind + "/" + rawConfidence + " refined=" + sample.kind + "/" + refinedConfidence + " fg=" + sample.foregroundCount + " component=" + sample.largestForegroundComponent)
             }
-            val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
-            val normalMatch = matchLevel(sample.features, templates)
             val isDarkSilhouette = isDarkRatAppearance(sample.features) &&
                 sample.foregroundCount >= 3 && sample.largestForegroundComponent >= 2
-            // A very close manual sample is an explicit user label and takes priority
-            // over a generic bundled silhouette reference.
-            val silhouetteMatch = if (userMatch != null && userMatch.second <= 0.18f) null
+            val userSilhouetteMatch = if (isDarkSilhouette) {
+                matchUserSilhouetteMask(sample.silhouetteMask, cachedUserSilhouetteMasks)
+                    ?.let { (label, confidence) -> (label - 1) to confidence }
+            } else null
+            val userMatch = if (userSilhouetteMatch == null)
+                matchUserVisualTemplate(userTemplates, sample.features, index) else null
+            val normalMatch = matchLevel(sample.features, templates)
+            // A manually labelled outline has priority over generic bundled references.
+            val silhouetteMatch = userSilhouetteMatch ?: if (userMatch != null && userMatch.second <= 0.18f) null
                 else matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
             // Black locked forms have nearly identical RGB histograms. Their outline mask
             // is a stronger identifier than color; if it is ambiguous, keep the level
@@ -1096,6 +1145,7 @@ object BoardRecognizer {
             if (currentRevision != cachedTemplatesRevision) {
                 cachedRatTemplates = loadTemplatesUncached(prefs)
                 cachedUserTemplates = loadUserVisualTemplatesUncached(prefs)
+                cachedUserSilhouetteMasks = loadUserSilhouetteMasksUncached(prefs)
                 cachedTemplatesRevision = currentRevision
             }
         }

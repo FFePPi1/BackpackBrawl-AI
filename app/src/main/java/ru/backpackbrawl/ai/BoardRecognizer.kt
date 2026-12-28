@@ -510,8 +510,8 @@ object BoardRecognizer {
             if (isDarkSilhouette && latestCaptureCount % 10L == 0L) {
                 AiDiagnosticLog.add(
                     "СИЛУЭТ cell=${index + 1}; maskMass=${"%.2f".format(java.util.Locale.US, sample.silhouetteMask.sum())}; " +
-                        "match=${(confidentUserSilhouette ?: bundledSilhouette)?.first ?: "неоднозначно"}; " +
-                        "confidence=${"%.2f".format(java.util.Locale.US, (confidentUserSilhouette ?: bundledSilhouette)?.second ?: 0f)}"
+                        "match=${(confidentUserSilhouette ?: confidentUserColor ?: bundledSilhouette)?.first ?: "неоднозначно"}; " +
+                        "confidence=${"%.2f".format(java.util.Locale.US, (confidentUserSilhouette ?: confidentUserColor ?: bundledSilhouette)?.second ?: 0f)}"
                 )
             }
             // Prefer the closer visual example. A newly learned deterministic post-swipe

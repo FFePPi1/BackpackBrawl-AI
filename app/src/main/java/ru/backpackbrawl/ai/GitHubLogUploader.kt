@@ -11,18 +11,20 @@ import android.widget.EditText
 import android.widget.Toast
 import android.text.InputType
 import org.json.JSONObject
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import java.util.concurrent.Executors
 
 /**
- * Uploads the current diagnostic journal to the repository's root лог.txt.
- * The fine-grained GitHub token is encrypted with an Android Keystore key and
- * is never embedded in the APK or written to the diagnostic journal.
+ * Streams the diagnostic journal directly to the repository Contents API.
+ * The fine-grained GitHub token is encrypted by Android Keystore and is never
+ * embedded in the APK or written to the diagnostic journal.
  */
 object GitHubLogUploader {
     private const val REPO = "FFePPi1/BackpackBrawl-AI"
@@ -32,22 +34,20 @@ object GitHubLogUploader {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    fun uploadOrConfigure(context: Context, rawLog: String) {
-        val log = sanitize(rawLog)
-        if (log.isBlank()) {
-            Toast.makeText(context, "Журнал пуст — сначала запусти автоигру", Toast.LENGTH_LONG).show()
+    fun uploadOrConfigure(context: Context) {
+        if (AiDiagnosticLog.fileSize() <= 0L) {
+            Toast.makeText(context, "Журнал пуст", Toast.LENGTH_LONG).show()
             return
         }
         val token = readToken(context)
-        if (token.isNullOrBlank()) {
-            showTokenDialog(context, log)
-        } else {
-            Toast.makeText(context, "Отправляю лог в GitHub…", Toast.LENGTH_SHORT).show()
-            upload(context.applicationContext, token, log)
+        if (token.isNullOrBlank()) showTokenDialog(context)
+        else {
+            Toast.makeText(context, "Отправляю весь журнал в GitHub…", Toast.LENGTH_SHORT).show()
+            upload(context.applicationContext, token)
         }
     }
 
-    private fun showTokenDialog(context: Context, log: String) {
+    private fun showTokenDialog(context: Context) {
         val input = EditText(context).apply {
             hint = "github_pat_…"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -56,21 +56,22 @@ object GitHubLogUploader {
         AlertDialog.Builder(context)
             .setTitle("Подключить GitHub один раз")
             .setMessage(
-                "Создай Fine-grained personal access token на GitHub только для репозитория $REPO. " +
-                "Выдай разрешение Contents: Read and write. Вставь токен сюда — он будет зашифрован Android и сохранён на этом телефоне. " +
-                "В APK и в лог он не попадёт."
+                "Нужен Fine-grained token только для репозитория $REPO. " +
+                "В настройках токена выбери Only select repositories → $REPO и Contents: Read and write. " +
+                "Создай его на github.com/settings/personal-access-tokens/new и вставь сюда. " +
+                "Токен будет зашифрован Android Keystore и сохранён только на этом телефоне; в APK и журнал он не попадёт."
             )
             .setView(input)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить и отправить") { _, _ ->
                 val value = input.text.toString().trim()
-                if (!(value.startsWith("github_pat_") || value.startsWith("ghp_")) || value.length < 30) {
-                    Toast.makeText(context, "Похоже, это не GitHub token. Проверь и повтори.", Toast.LENGTH_LONG).show()
+                if (!value.startsWith("github_pat_") || value.length < 30) {
+                    Toast.makeText(context, "Нужен Fine-grained token формата github_pat_…", Toast.LENGTH_LONG).show()
                 } else {
                     try {
                         saveToken(context, value)
-                        Toast.makeText(context, "Токен зашифрован. Отправляю лог…", Toast.LENGTH_SHORT).show()
-                        upload(context.applicationContext, value, log)
+                        Toast.makeText(context, "Токен зашифрован. Отправляю журнал…", Toast.LENGTH_SHORT).show()
+                        upload(context.applicationContext, value)
                     } catch (e: Exception) {
                         Toast.makeText(context, "Не удалось безопасно сохранить токен: ${e.message}", Toast.LENGTH_LONG).show()
                     }
@@ -79,52 +80,82 @@ object GitHubLogUploader {
             .show()
     }
 
-    private fun upload(context: Context, token: String, log: String) {
+    private fun upload(context: Context, token: String) {
         executor.execute {
             try {
                 val api = "https://api.github.com/repos/$REPO/contents/$FILE_PATH"
-                val current = request("GET", "$api?ref=main", token, null)
+                val current = request("GET", "$api?ref=main", token)
                 val sha = if (current.first == 200) JSONObject(current.second).optString("sha").takeIf { it.isNotBlank() }
                           else if (current.first == 404) null
                           else throw IllegalStateException("GitHub GET HTTP ${current.first}: ${errorMessage(current.second)}")
-                val payload = JSONObject()
+
+                val payloadHeader = JSONObject()
                     .put("message", "Update diagnostic log from Android bot")
-                    .put("content", Base64.encodeToString(log.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
                     .put("branch", "main")
-                if (sha != null) payload.put("sha", sha)
-                val result = request("PUT", api, token, payload.toString())
+                if (sha != null) payloadHeader.put("sha", sha)
+                val prefix = payloadHeader.toString().dropLast(1) + ",\"content\":\""
+
+                val connection = (URL(api).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "PUT"
+                    connectTimeout = 20_000
+                    readTimeout = 90_000
+                    doOutput = true
+                    setChunkedStreamingMode(64 * 1024)
+                    setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    setRequestProperty("User-Agent", "BackpackBrawlAI-Android")
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                val result: Pair<Int, String>
+                try {
+                    connection.outputStream.use { output ->
+                        output.write(prefix.toByteArray(Charsets.UTF_8))
+                        // Closing the Base64 encoder finalizes padding without closing
+                        // the HTTP stream; the JSON suffix is written immediately after it.
+                        val nonClosing = object : FilterOutputStream(output) {
+                            override fun close() { flush() }
+                        }
+                        val encoded = java.util.Base64.getEncoder().wrap(nonClosing)
+                        val copied = AiDiagnosticLog.copyTo(encoded)
+                        encoded.close()
+                        output.write("\"}".toByteArray(Charsets.UTF_8))
+                        output.flush()
+                        if (copied <= 0L) throw IllegalStateException("Журнал пуст")
+                    }
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    result = code to response
+                } finally {
+                    connection.disconnect()
+                }
                 if (result.first !in 200..201) {
                     if (result.first == 401 || result.first == 403) clearToken(context)
                     throw IllegalStateException("GitHub PUT HTTP ${result.first}: ${errorMessage(result.second)}")
                 }
-                try { java.io.File(context.filesDir, "last_crash.txt").delete() } catch (_: Exception) {}
                 main.post {
-                    Toast.makeText(context, "Лог и аварийный отчёт отправлены в GitHub: $REPO/лог.txt", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Весь журнал отправлен в GitHub: github.com/$REPO/blob/main/лог.txt", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 main.post {
-                    Toast.makeText(context, "Не удалось отправить лог: ${e.message ?: "ошибка сети"}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Не удалось отправить журнал: ${e.message ?: "ошибка сети"}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    private fun request(method: String, url: String, token: String, body: String?): Pair<Int, String> {
+    private fun request(method: String, url: String, token: String): Pair<Int, String> {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 20_000
+            readTimeout = 30_000
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             setRequestProperty("User-Agent", "BackpackBrawlAI-Android")
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
         }
         try {
-            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -136,10 +167,6 @@ object GitHubLogUploader {
 
     private fun errorMessage(body: String): String =
         try { JSONObject(body).optString("message").take(180) } catch (_: Exception) { body.take(180) }
-
-    private fun sanitize(value: String): String = value
-        .replace(Regex("(?i)(gh[pousr]_[A-Za-z0-9_]{20,})"), "[TOKEN REDACTED]")
-        .replace(Regex("(?i)(github_pat_[A-Za-z0-9_]{20,})"), "[TOKEN REDACTED]")
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 

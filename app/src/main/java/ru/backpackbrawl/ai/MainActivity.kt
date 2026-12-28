@@ -28,6 +28,7 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     private val projectionRequest = 4102
+    private val logExportRequest = 4104
     private lateinit var status: TextView
     private val prefs by lazy { getSharedPreferences("brawl_ai", Context.MODE_PRIVATE) }
     private data class LaunchableApp(val label: String, val packageName: String)
@@ -156,8 +157,7 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
-        addButton(root, "СКОПИРОВАТЬ ЛОГ ЧАСТЯМИ") { showLogCopyDialog() }
-        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { toast("Выгрузка временно отключена: исправляю безопасную отправку больших файлов. Журнал сохранён.") }
+        addButton(root, "СОХРАНИТЬ ЛОГ В ФАЙЛ НА ТЕЛЕФОН") { saveLogToPhone() }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
@@ -201,46 +201,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showLogCopyDialog() {
-        val total = AiDiagnosticLog.fileSize()
-        if (total <= 0L) { toast("Журнал пуст"); return }
-        val chunkSize = 96 * 1024
-        val parts = ((total + chunkSize - 1) / chunkSize).toInt()
-        var part = 0
-        val info = TextView(this).apply { textSize = 15f; setPadding(24, 20, 24, 20) }
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Копирование журнала частями")
-            .setView(info)
-            .setNeutralButton("Копировать часть", null)
-            .setNegativeButton("Назад", null)
-            .setPositiveButton("Следующая часть", null)
-            .create()
-        fun refresh() {
-            info.text = "Часть ${part + 1} из $parts\nРазмер журнала: $total байт\n\nКаждая часть копируется отдельно, чтобы не перегружать память телефона. После копирования вставляй части по порядку в один текстовый файл."
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).isEnabled = part > 0
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = part < parts - 1
+    private fun saveLogToPhone() {
+        if (AiDiagnosticLog.fileSize() <= 0L) {
+            toast("Журнал пуст")
+            return
         }
-        dialog.setOnShowListener {
-            refresh()
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                Thread {
-                    val chunk = AiDiagnosticLog.readChunk(part.toLong() * chunkSize, chunkSize)
-                    runOnUiThread {
-                        if (chunk.isBlank()) toast("Не удалось прочитать часть журнала")
-                        else {
-                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI log part ${part + 1}/$parts", chunk))
-                            toast("Скопирована часть ${part + 1}/$parts")
-                        }
-                    }
-                }.start()
-            }
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener { part--; refresh() }
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { part++; refresh() }
+        val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "BackpackBrawl_AI_log_$timestamp.txt")
         }
-        dialog.show()
+        try {
+            startActivityForResult(intent, logExportRequest)
+        } catch (e: Exception) {
+            toast("Не удалось открыть сохранение файла: ${e.message ?: "ошибка"}")
+        }
     }
-
     private fun showAiJournal() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -265,14 +242,14 @@ class MainActivity : Activity() {
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Журнал ИИ")
             .setView(scroll)
-            .setNeutralButton("Скопировать весь лог", null)
+            .setNeutralButton("Сохранить файл на телефон", null)
             .setNegativeButton("Очистить лог", null)
             .setPositiveButton("Закрыть", null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 dialog.dismiss()
-                showLogCopyDialog()
+                saveLogToPhone()
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 AiDiagnosticLog.clear()
@@ -453,6 +430,23 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android API, retained for broad device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == logExportRequest) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                val uri = data.data!!
+                toast("Сохраняю журнал в файл…")
+                Thread {
+                    try {
+                        val output = contentResolver.openOutputStream(uri, "w")
+                            ?: throw java.io.IOException("Не удалось открыть файл для записи")
+                        val copied = output.use { AiDiagnosticLog.copyTo(it) }
+                        runOnUiThread { toast("Журнал сохранён: $copied байт") }
+                    } catch (e: Exception) {
+                        runOnUiThread { toast("Ошибка сохранения журнала: ${e.message ?: "ошибка"}") }
+                    }
+                }.start()
+            }
+            return
+        }
         if (requestCode == projectionRequest && resultCode == RESULT_OK && data != null) {
             val i = Intent(this, ScreenCaptureService::class.java).apply {
                 putExtra("result_code", resultCode); putExtra("projection_data", data)

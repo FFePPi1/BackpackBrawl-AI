@@ -158,6 +158,7 @@ class MainActivity : Activity() {
                 .show()
         }
         addButton(root, "СОХРАНИТЬ ЛОГ В ФАЙЛ НА ТЕЛЕФОН") { saveLogToPhone() }
+        addButton(root, "ОЧИСТИТЬ ДИАГНОСТИЧЕСКИЙ ЛОГ") { confirmClearDiagnosticLog() }
         addButton(root, "ОТПРАВИТЬ ВЕСЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this) }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
@@ -258,12 +259,26 @@ class MainActivity : Activity() {
                 saveLogToPhone()
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                AiDiagnosticLog.clear()
-                logView.text = "Журнал очищен. Новые события появятся здесь."
-                toast("Журнал очищен")
+                dialog.dismiss()
+                confirmClearDiagnosticLog {
+                    logView.text = "Журнал очищен. Новые события появятся здесь."
+                }
             }
         }
         dialog.show()
+    }
+
+    private fun confirmClearDiagnosticLog(onCleared: (() -> Unit)? = null) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Очистить диагностический лог?")
+            .setMessage("Будет удалён только файл diagnostic.log. Обучение крыс, сохранённые образцы, калибровка, настройки и токен GitHub останутся без изменений. Если старый лог нужен для разбора, сначала сохрани его на телефон или отправь в GitHub.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Очистить лог") { _, _ ->
+                AiDiagnosticLog.clear()
+                onCleared?.invoke()
+                toast("Диагностический лог очищен")
+            }
+            .show()
     }
 
     private fun startCaptureDiagnostic() {

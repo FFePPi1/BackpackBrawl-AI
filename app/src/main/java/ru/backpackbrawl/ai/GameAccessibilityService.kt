@@ -578,11 +578,41 @@ class GameAccessibilityService : AccessibilityService() {
                                 .setTitle("Удалить образец?")
                                 .setMessage(className(label) + ", образец №" + (sampleIndex + 1) + ". Остальные образцы останутся.")
                                 .setNegativeButton("Отмена", null)
-                                .setPositiveButton("Удалить") { _, _ ->
-                                    BoardRecognizer.deleteUserTemplate(this@GameAccessibilityService, label, sampleIndex)
-                                    AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: удалён образец label=" + label + " index=" + (sampleIndex + 1))
-                                    removeTrainingPrompt()
-                                    showTrainingMemory()
+                                .setPositiveButton("Удалить") { dialog, _ ->
+                                    // Do not tear down and recreate an accessibility overlay
+                                    // while its confirmation dialog is still being dismissed.
+                                    try {
+                                        val deleted = BoardRecognizer.deleteUserTemplate(
+                                            this@GameAccessibilityService, label, sampleIndex
+                                        )
+                                        AiDiagnosticLog.add(
+                                            "ПАМЯТЬ ОБУЧЕНИЯ: удаление образца label=" + label +
+                                                " index=" + (sampleIndex + 1) + " result=" + deleted
+                                        )
+                                        dialog.dismiss()
+                                        Handler(Looper.getMainLooper()).postDelayed({
+                                            try {
+                                                removeTrainingPrompt()
+                                                showTrainingMemory()
+                                            } catch (error: Exception) {
+                                                AiDiagnosticLog.add(
+                                                    "ОШИБКА обновления памяти после удаления: " +
+                                                        error.javaClass.simpleName + ": " + error.message
+                                                )
+                                            }
+                                        }, 250L)
+                                    } catch (error: Exception) {
+                                        AiDiagnosticLog.add(
+                                            "ОШИБКА удаления образца label=" + label + " index=" +
+                                                (sampleIndex + 1) + ": " + error.javaClass.simpleName +
+                                                ": " + error.message
+                                        )
+                                        Toast.makeText(
+                                            this@GameAccessibilityService,
+                                            "Не удалось удалить образец. Подробности записаны в лог.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }
                                 .show()
                         }
@@ -596,11 +626,38 @@ class GameAccessibilityService : AccessibilityService() {
                             .setTitle("Удалить все образцы?")
                             .setMessage("Будут удалены все образцы: " + className(label) + ".")
                             .setNegativeButton("Отмена", null)
-                            .setPositiveButton("Удалить") { _, _ ->
-                                BoardRecognizer.deleteUserTemplates(this@GameAccessibilityService, label)
-                                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: удалён весь класс label=" + label)
-                                removeTrainingPrompt()
-                                showTrainingMemory()
+                            .setPositiveButton("Удалить") { dialog, _ ->
+                                try {
+                                    val deleted = BoardRecognizer.deleteUserTemplates(
+                                        this@GameAccessibilityService, label
+                                    )
+                                    AiDiagnosticLog.add(
+                                        "ПАМЯТЬ ОБУЧЕНИЯ: удаление класса label=" + label +
+                                            " result=" + deleted
+                                    )
+                                    dialog.dismiss()
+                                    Handler(Looper.getMainLooper()).postDelayed({
+                                        try {
+                                            removeTrainingPrompt()
+                                            showTrainingMemory()
+                                        } catch (error: Exception) {
+                                            AiDiagnosticLog.add(
+                                                "ОШИБКА обновления памяти после удаления класса: " +
+                                                    error.javaClass.simpleName + ": " + error.message
+                                            )
+                                        }
+                                    }, 250L)
+                                } catch (error: Exception) {
+                                    AiDiagnosticLog.add(
+                                        "ОШИБКА удаления класса label=" + label + ": " +
+                                            error.javaClass.simpleName + ": " + error.message
+                                    )
+                                    Toast.makeText(
+                                        this@GameAccessibilityService,
+                                        "Не удалось удалить образцы. Подробности записаны в лог.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                             .show()
                     }

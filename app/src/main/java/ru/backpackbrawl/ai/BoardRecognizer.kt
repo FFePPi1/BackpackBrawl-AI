@@ -463,21 +463,26 @@ object BoardRecognizer {
                 matchUserSilhouetteMask(sample.silhouetteMask, cachedUserSilhouetteMasks)
                     ?.let { (label, confidence) -> (label - 1) to confidence }
             } else null
-            val userMatch = if (userSilhouetteMatch == null)
-                matchUserVisualTemplate(userTemplates, sample.features, index) else null
+            // Always evaluate the color sample too. A weak outline match used to block
+            // a strong manually learned color match, causing the same rat to be queried
+            // again and again even though the user had already taught it.
+            val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
+                ?.let { (label, confidence) -> (label - 1) to confidence }
             val normalMatch = matchLevel(sample.features, templates)
-            // A manually labelled outline has priority over generic bundled references.
-            val silhouetteMatch = userSilhouetteMatch ?: if (userMatch != null && userMatch.second <= 0.18f) null
-                else matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
-            // Black locked forms have nearly identical RGB histograms. Their outline mask
-            // is a stronger identifier than color; if it is ambiguous, keep the level
-            // unknown and let the existing one-time training prompt ask the user.
+            val confidentUserSilhouette = userSilhouetteMatch?.takeIf { it.second >= 0.25f }
+            val confidentUserColor = userMatch?.takeIf { it.second >= 0.25f }
+            val bundledSilhouette = if (confidentUserSilhouette == null)
+                matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
+                    ?.takeIf { it.second >= 0.25f }
+            else null
+            // For dark silhouettes, prefer a confident user outline, then a confident
+            // user color match, then the bundled outline. Weak mask matches never win.
             val matched = when {
-                isDarkSilhouette && silhouetteMatch != null -> silhouetteMatch
-                // A close manual color sample remains valid for an already-trained dark rat.
-                isDarkSilhouette && userMatch != null && userMatch.second <= 0.18f -> null
-                // Without a confident outline match, only trust a very strong known-stage
-                // match. Otherwise surface the one-time prompt instead of guessing a level.
+                isDarkSilhouette && confidentUserSilhouette != null -> confidentUserSilhouette
+                isDarkSilhouette && confidentUserColor != null -> confidentUserColor
+                isDarkSilhouette && bundledSilhouette != null -> bundledSilhouette
+                // Without a confident outline/color match, only trust a very strong
+                // known-stage match. Otherwise ask once rather than guessing.
                 isDarkSilhouette && normalMatch != null && normalMatch.first < 9 &&
                     normalMatch.second >= 0.80f -> normalMatch
                 isDarkSilhouette -> null

@@ -994,6 +994,26 @@ object BoardRecognizer {
                     140f / 1792f * bitmap.height
                 )
                 if (finalFeatures != null) result[16] = finalFeatures
+
+                // Latest evolution strip: armored brown rat is level 9,
+                // electric blue rat is level 10. The locked shadow remains level 11.
+                try {
+                    context.assets.open("rat_guide_additions.jpg").use { input ->
+                        val additions = BitmapFactory.decodeStream(input)
+                        if (additions != null) {
+                            try {
+                                sampleBitmapFeatures(additions, 48f, 48f, 96f, 96f)
+                                    ?.let { result[9] = it }
+                                sampleBitmapFeatures(additions, 144f, 48f, 96f, 96f)
+                                    ?.let { result[10] = it }
+                            } finally {
+                                additions.recycle()
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    AiDiagnosticLog.add("ДОПОЛНЕНИЕ СПРАВОЧНИКА КРЫС: " + (error.message ?: error.javaClass.simpleName))
+                }
                 cachedBundledGuideTemplates = result
                 AiDiagnosticLog.add(
                     "ВСТРОЕННЫЕ ШАБЛОНЫ КРЫС: загружено=${result.size}/17; " +

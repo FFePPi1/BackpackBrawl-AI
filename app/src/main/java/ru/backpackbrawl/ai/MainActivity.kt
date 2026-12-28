@@ -156,6 +156,15 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
+        addButton(root, "СКОПИРОВАТЬ ПОЛНЫЙ ЛОГ") {
+            val fullLog = AiDiagnosticLog.snapshot()
+            if (fullLog.isBlank()) toast("Журнал пуст")
+            else {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI — полный лог", fullLog))
+                toast("Полный лог скопирован: " + fullLog.lineSequence().count() + " строк")
+            }
+        }
         addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {

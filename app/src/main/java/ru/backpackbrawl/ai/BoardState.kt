@@ -64,7 +64,7 @@ object MovePlanner {
         val normalizedSpawnWeights = if (validWeights.isEmpty()) listOf(BASE_RAT_LEVEL to 1.0) else
             validWeights.groupBy { it.first }.map { (level, values) -> level to (values.sumOf { it.second } / weightTotal) }
         if (legal.isEmpty()) return null
-        val depthLimit = if (board.emptyCount() <= 3) CROWD_DEPTH else NORMAL_DEPTH
+        val depthLimit = searchDepthForEmptyCount(board.emptyCount())
         val cache = HashMap<SearchKey, Double>(4096)
         var bestPlan: PlannedMove? = null
         for (direction in legal) {
@@ -76,6 +76,13 @@ object MovePlanner {
             if (bestPlan == null || plan.score > bestPlan.score) bestPlan = plan
         }
         return bestPlan
+    }
+
+    /** Spend an extra search ply only in critical states with at most one free cell. */
+    internal fun searchDepthForEmptyCount(emptyCount: Int): Int = when {
+        emptyCount <= 1 -> CRITICAL_DEPTH
+        emptyCount <= 3 -> CROWD_DEPTH
+        else -> NORMAL_DEPTH
     }
 
     private class SearchKey(cells: IntArray, private val depth: Int, private val chance: Boolean) {
@@ -279,6 +286,7 @@ object MovePlanner {
     private const val BASE_RAT_LEVEL = 0
     private const val NORMAL_DEPTH = 2
     private const val CROWD_DEPTH = 3
+    private const val CRITICAL_DEPTH = 4
     private const val EMPTY_REWARD = 10_000.0
     private const val EMPTY_SQUARE_REWARD = 1_000.0
     private const val MERGE_REWARD = 4_000.0

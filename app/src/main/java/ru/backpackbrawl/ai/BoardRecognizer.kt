@@ -3,6 +3,7 @@ package ru.backpackbrawl.ai
 import android.media.Image
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import java.util.concurrent.atomic.AtomicLong
 import java.nio.ByteBuffer
@@ -35,6 +36,7 @@ object BoardRecognizer {
     @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
     @Volatile private var cachedRatTemplates: Map<Int, List<List<Float>>> = emptyMap()
     @Volatile private var cachedUserTemplates: Map<Int, List<List<Float>>> = emptyMap()
+    @Volatile private var cachedBundledGuideTemplates: Map<Int, List<Float>>? = null
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     // Limit expensive pixel analysis to a useful cadence instead of processing every display frame.
@@ -384,6 +386,12 @@ object BoardRecognizer {
             AiDiagnosticLog.add("СЕТКА: fitted cell=" + "%.1f".format(java.util.Locale.US, cellW) + "x" + "%.1f".format(java.util.Locale.US, cellH) + "px; tapResidual avg=" + "%.1f".format(java.util.Locale.US, residuals.average()) + " max=" + "%.1f".format(java.util.Locale.US, residuals.maxOrNull() ?: 0f) + "px")
         }
         val templates = loadTemplates(prefs).toMutableMap()
+        // Seed all 17 evolution stages, including the locked black silhouettes.
+        // The bundled guide image is stable even when the in-game guide only shows
+        // the first ten stages or the later stages are still locked.
+        loadBundledGuideTemplates(context).forEach { (level, features) ->
+            templates[level] = listOf(features) + (templates[level] ?: emptyList())
+        }
         // Decode persisted user samples once per frame, not once for every board cell.
         val userTemplates = cachedUserVisualTemplates(prefs)
         val guideTemplates = loadGuideTemplates(pixels, image.width, image.height, rowStride, pixelStride, xs, ys, cellW, cellH)
@@ -847,6 +855,137 @@ object BoardRecognizer {
         }
         return result
     }
+
+    /**
+     * Extracts all 17 rat stages from the bundled evolution-guide screenshot.
+     * The guide shows four sprites per row for four rows, then the final stage.
+     * Normalized coordinates keep the crops valid if the asset is recompressed
+     * or its resolution changes. These templates include the black locked forms.
+     */
+    private fun loadBundledGuideTemplates(context: Context): Map<Int, List<Float>> {
+        cachedBundledGuideTemplates?.let { return it }
+        synchronized(templateCacheLock) {
+            cachedBundledGuideTemplates?.let { return it }
+            val bitmap = try {
+                context.assets.open("rat_guide_full.jpg").use { BitmapFactory.decodeStream(it) }
+            } catch (error: Exception) {
+                AiDiagnosticLog.add("ВСТРОЕННЫЙ СПРАВОЧНИК КРЫС: не удалось открыть asset: ${error.message}")
+                null
+            }
+            if (bitmap == null) {
+                cachedBundledGuideTemplates = emptyMap()
+                return emptyMap()
+            }
+            try {
+                // Coordinates measured against the 819x1792 reference screenshot.
+                // Each crop is centered on the sprite and excludes the adjacent arrow.
+                val columns = floatArrayOf(193f, 310f, 430f, 548f)
+                val rows = floatArrayOf(430f, 514f, 606f, 697f)
+                val result = LinkedHashMap<Int, List<Float>>()
+                var level = 0
+                for (y in rows) for (x in columns) {
+                    val features = sampleBitmapFeatures(
+                        bitmap,
+                        x / 819f * bitmap.width,
+                        y / 1792f * bitmap.height,
+                        130f / 819f * bitmap.width,
+                        100f / 1792f * bitmap.height
+                    )
+                    if (features != null) result[level] = features
+                    level++
+                }
+                val finalFeatures = sampleBitmapFeatures(
+                    bitmap,
+                    194f / 819f * bitmap.width,
+                    786f / 1792f * bitmap.height,
+                    130f / 819f * bitmap.width,
+                    110f / 1792f * bitmap.height
+                )
+                if (finalFeatures != null) result[16] = finalFeatures
+                cachedBundledGuideTemplates = result
+                AiDiagnosticLog.add(
+                    "ВСТРОЕННЫЕ ШАБЛОНЫ КРЫС: загружено=${result.size}/17; " +
+                        "уровни=${result.keys.sorted().joinToString(",")}"
+                )
+                return result
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /** Builds the same 40-value descriptor used for live board cells from a bitmap crop. */
+    private fun sampleBitmapFeatures(
+        bitmap: Bitmap,
+        cx: Float,
+        cy: Float,
+        w: Float,
+        h: Float
+    ): List<Float>? {
+        val red = IntArray(64)
+        val green = IntArray(64)
+        val blue = IntArray(64)
+        val luminance = FloatArray(64)
+        for (gy in 0..7) for (gx in 0..7) {
+            val x = (cx + (gx - 3.5f) * w * 0.085f).toInt().coerceIn(0, bitmap.width - 1)
+            val y = (cy + (gy - 3.5f) * h * 0.085f).toInt().coerceIn(0, bitmap.height - 1)
+            val color = bitmap.getPixel(x, y)
+            val index = gy * 8 + gx
+            red[index] = Color.red(color)
+            green[index] = Color.green(color)
+            blue[index] = Color.blue(color)
+            luminance[index] = (red[index] * 30 + green[index] * 59 + blue[index] * 11) / 25500f
+        }
+        val edge = (0 until 64).filter { index ->
+            val x = index % 8
+            val y = index / 8
+            x == 0 || x == 7 || y == 0 || y == 7
+        }
+        fun median(values: List<Int>): Int = values.sorted()[values.size / 2]
+        val bgR = median(edge.map { red[it] })
+        val bgG = median(edge.map { green[it] })
+        val bgB = median(edge.map { blue[it] })
+        val foreground = BooleanArray(64)
+        var foregroundCount = 0
+        for (i in 0 until 64) {
+            val dr = red[i] - bgR
+            val dg = green[i] - bgG
+            val db = blue[i] - bgB
+            if (kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat()) >= 20f) {
+                foreground[i] = true
+                foregroundCount++
+            }
+        }
+        if (foregroundCount < 3) return null
+        val useForeground = foregroundCount >= 4
+        val histogram = FloatArray(24)
+        val denominator = if (useForeground) foregroundCount.toFloat() else 64f
+        for (i in 0 until 64) {
+            if (useForeground && !foreground[i]) continue
+            histogram[(red[i] * 8 / 256).coerceIn(0, 7)]++
+            histogram[8 + (green[i] * 8 / 256).coerceIn(0, 7)]++
+            histogram[16 + (blue[i] * 8 / 256).coerceIn(0, 7)]++
+        }
+        val spatial = ArrayList<Float>(16)
+        for (gy in 0..3) for (gx in 0..3) {
+            var local = 0f
+            var count = 0
+            for (dy in 0..1) for (dx in 0..1) {
+                val index = (gy * 2 + dy) * 8 + gx * 2 + dx
+                if (!useForeground || foreground[index]) {
+                    local += luminance[index]
+                    count++
+                }
+            }
+            spatial.add(if (count == 0) 0f else local / count)
+        }
+        return histogram.map { it / denominator } + spatial
+    }
+
+    internal fun matchLevelForTest(
+        features: List<Float>,
+        templates: Map<Int, List<List<Float>>>
+    ): Pair<Int, Float>? = matchLevel(features, templates)
 
     private fun ensureTemplateCache(prefs: android.content.SharedPreferences) {
         val revision = prefs.getLong(TEMPLATE_REVISION_KEY, 0L)

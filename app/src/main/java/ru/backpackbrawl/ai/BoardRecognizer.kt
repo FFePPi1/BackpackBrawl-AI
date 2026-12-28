@@ -471,8 +471,13 @@ object BoardRecognizer {
             // unknown and let the existing one-time training prompt ask the user.
             val matched = when {
                 isDarkSilhouette && silhouetteMatch != null -> silhouetteMatch
+                // A close manual color sample remains valid for an already-trained dark rat.
+                isDarkSilhouette && userMatch != null && userMatch.second <= 0.18f -> null
+                // Without a confident outline match, only trust a very strong known-stage
+                // match. Otherwise surface the one-time prompt instead of guessing a level.
                 isDarkSilhouette && normalMatch != null && normalMatch.first < 9 &&
-                    normalMatch.second < 0.60f -> null
+                    normalMatch.second >= 0.80f -> normalMatch
+                isDarkSilhouette -> null
                 else -> normalMatch
             }
             if (isDarkSilhouette && latestCaptureCount % 10L == 0L) {

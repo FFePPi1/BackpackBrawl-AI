@@ -50,6 +50,12 @@ object AiDiagnosticLog {
         try { logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
     }
 
+    fun exportSnapshot(context: Context): String = synchronized(lock) {
+        val journal = try { logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
+        val crash = try { File(context.applicationContext.filesDir, "last_crash.txt").takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
+        if (crash.isBlank()) journal else journal + "\n\n===== ПОСЛЕДНИЙ АВАРИЙНЫЙ ОТЧЁТ =====\n" + crash
+    }
+
     fun clear() {
         synchronized(lock) {
             try {

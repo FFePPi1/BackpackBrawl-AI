@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
@@ -222,7 +223,7 @@ class GameAccessibilityService : AccessibilityService() {
         start.contentDescription = "Запустить автоигру"
         val stop = button("■") { ScreenCaptureService.instance?.stopAutoplay() }
         stop.contentDescription = "Остановить автоигру"
-        val learn = button("Память") { showTrainingMemory() }
+        val learn = button("Память") { if (trainingPanel != null) { AiDiagnosticLog.add("ПАМЯТЬ: закрыта кнопкой"); removeTrainingPrompt() } else { showTrainingMemory() } }
         val uploadLog = button("Лог↑") {
             try {
                 val intent = Intent(this, MainActivity::class.java).apply {

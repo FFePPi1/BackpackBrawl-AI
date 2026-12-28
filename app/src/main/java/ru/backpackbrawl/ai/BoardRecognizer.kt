@@ -1002,9 +1002,9 @@ object BoardRecognizer {
                         val additions = BitmapFactory.decodeStream(input)
                         if (additions != null) {
                             try {
-                                sampleBitmapFeatures(additions, 48f, 48f, 96f, 96f)
+                                sampleBitmapFeatures(additions, 30f, 30f, 60f, 60f)
                                     ?.let { result[9] = it }
-                                sampleBitmapFeatures(additions, 144f, 48f, 96f, 96f)
+                                sampleBitmapFeatures(additions, 90f, 30f, 60f, 60f)
                                     ?.let { result[10] = it }
                             } finally {
                                 additions.recycle()

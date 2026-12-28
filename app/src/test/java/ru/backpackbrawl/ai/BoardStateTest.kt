@@ -333,6 +333,14 @@ class BoardStateTest {
         assertEquals(1, result.board[1,0])
     }
 
+    @Test fun plannerSearchesDeeperWhenOneOrZeroCellsAreFree() {
+        assertEquals(4, MovePlanner.searchDepthForEmptyCount(0))
+        assertEquals(4, MovePlanner.searchDepthForEmptyCount(1))
+        assertEquals(3, MovePlanner.searchDepthForEmptyCount(2))
+        assertEquals(3, MovePlanner.searchDepthForEmptyCount(3))
+        assertEquals(2, MovePlanner.searchDepthForEmptyCount(4))
+    }
+
     @Test fun expectimaxPlannerReturnsLegalMoveOnCrowdedBoard() {
         val board = BoardState(listOf(0,1,2,3, 4,5,6,7, 8,9,10,11, 12,13,14,14))
         val plan = MovePlanner.bestMove(board)

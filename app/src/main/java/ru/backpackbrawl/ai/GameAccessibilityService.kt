@@ -488,6 +488,7 @@ class GameAccessibilityService : AccessibilityService() {
     /** Browse saved examples and remove an individual incorrect sample. */
     fun showTrainingMemory() {
         if (trainingPanel != null || wm == null) return
+        AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: открыта")
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val box = LinearLayout(this).apply {
@@ -495,15 +496,32 @@ class GameAccessibilityService : AccessibilityService() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(0xF0222932.toInt())
         }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val title = TextView(this).apply {
             text = "Память обучения ИИ"
             textSize = 16f; setTextColor(0xFFFFFFFF.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         }
+        val close = Button(this).apply {
+            text = "✕"
+            contentDescription = "Закрыть память обучения"
+            isAllCaps = false
+            minWidth = dp(48)
+            setOnClickListener {
+                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: закрыта крестиком")
+                removeTrainingPrompt()
+            }
+        }
+        header.addView(title)
+        header.addView(close)
         val note = TextView(this).apply {
             text = "Ряд — горизонталь (сверху вниз 1–4). Столбец — вертикаль (слева направо 1–4). Здесь можно удалить ошибочно сохранённые образцы."
             textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
         }
-        box.addView(title); box.addView(note)
+        box.addView(header); box.addView(note)
         box.addView(Button(this).apply {
             text = "Сбросить всё обучение"; isAllCaps = false
             setOnClickListener {
@@ -555,7 +573,10 @@ class GameAccessibilityService : AccessibilityService() {
         }
         box.addView(Button(this).apply {
             text = "Закрыть"; isAllCaps = false
-            setOnClickListener { removeTrainingPrompt() }
+            setOnClickListener {
+                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: закрыта нижней кнопкой")
+                removeTrainingPrompt()
+            }
         })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

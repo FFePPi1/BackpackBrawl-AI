@@ -365,17 +365,10 @@ class AutoPlayController(
                 else publishStatus("Ход отправлен. Жду завершения анимации и свежий снимок поля…")
                 return
             }
-            // Do not swipe past an occupied rat whose level is unknown.
-            // Ask once, save its exact visual sample, then let the recognizer reuse it.
-            if (requiresRatClarification(board)) {
-                val shown = GameAccessibilityService.instance?.showTrainingPrompt() == true
-                waitingForTraining = shown
-                publishStatus(if (shown)
-                    "Нашёл крысу без уверенно определённого уровня. Выбери её уровень один раз — сохраню образец и продолжу."
-                else
-                    "Нужен уровень неизвестной крысы, но окно уточнения пока не открылось. Повторяю попытку; свайвов до уточнения не будет.")
-                return
-            }
+            // First verify the deterministic result of our own swipe. Even if vision
+            // cannot label a moved/merged rat, the previous board plus game rules tell
+            // us its exact level. Learning from that transition must happen BEFORE
+            // asking the user to label an unknown cell.
             val expected = expectedBoardAfterMove
             val transitionVerified = expected != null &&
                 matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())

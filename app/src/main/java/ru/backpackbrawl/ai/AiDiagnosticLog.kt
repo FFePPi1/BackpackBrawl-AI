@@ -46,14 +46,32 @@ object AiDiagnosticLog {
         }
     }
 
-    fun snapshot(): String = synchronized(lock) {
-        try { logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
+    fun fileSize(): Long = synchronized(lock) { logFile?.takeIf { it.exists() }?.length() ?: 0L }
+
+    fun readChunk(offset: Long, maxBytes: Int = 96 * 1024): String = synchronized(lock) {
+        try {
+            val file = logFile?.takeIf { it.exists() } ?: return@synchronized ""
+            if (offset >= file.length()) return@synchronized ""
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset.coerceAtLeast(0L))
+                val bytes = ByteArray(minOf(maxBytes.toLong(), file.length() - raf.filePointer).toInt())
+                raf.readFully(bytes)
+                String(bytes, Charsets.UTF_8)
+            }
+        } catch (_: Exception) { "" }
     }
 
-    fun exportSnapshot(context: Context): String = synchronized(lock) {
-        val journal = try { logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
-        val crash = try { File(context.applicationContext.filesDir, "last_crash.txt").takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
-        if (crash.isBlank()) journal else journal + "\n\n===== ПОСЛЕДНИЙ АВАРИЙНЫЙ ОТЧЁТ =====\n" + crash
+    fun readTail(maxBytes: Int = 96 * 1024): String = synchronized(lock) {
+        try {
+            val file = logFile?.takeIf { it.exists() } ?: return@synchronized ""
+            val start = (file.length() - maxBytes).coerceAtLeast(0L)
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(start)
+                val bytes = ByteArray((file.length() - start).toInt())
+                raf.readFully(bytes)
+                String(bytes, Charsets.UTF_8)
+            }
+        } catch (_: Exception) { "" }
     }
 
     fun clear() {

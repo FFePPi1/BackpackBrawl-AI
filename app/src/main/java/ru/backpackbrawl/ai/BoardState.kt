@@ -291,9 +291,10 @@ object MovePlanner {
     private val CORNER_INDICES = intArrayOf(0, 3, 12, 15)
 }
 /**
- * Validates the deterministic board after a swipe. At most one additional
- * occupied cell is allowed for the game's post-move spawn. Unknown levels are
- * tolerated only at predicted merge destinations so they can be learned safely.
+ * Validates board geometry after a swipe. The slide/merge simulation determines
+ * which cells must remain occupied; one additional occupied cell is the random
+ * spawn. A wrong recognized level is treated as a vision-label error and learned
+ * from the deterministic expected board instead of rejecting the whole transition.
  */
 internal object MoveTransitionVerifier {
     fun matches(
@@ -317,9 +318,8 @@ internal object MoveTransitionVerifier {
 
         for (index in expectedOccupied) {
             val actual = observed[index]
-            val expectedLevel = expected.cells[index] ?: continue
             if (index in mergeIndices && actual.level == null) continue
-            if (actual.level != expectedLevel || actual.confidence < minimumConfidence) return false
+            if (actual.kind != CellKind.OCCUPIED || actual.confidence < minimumConfidence) return false
         }
         return true
     }

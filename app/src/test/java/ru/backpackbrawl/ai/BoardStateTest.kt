@@ -256,7 +256,7 @@ class BoardStateTest {
         assertFalse(MoveTransitionVerifier.matches(expected, observed, emptySet()))
     }
 
-    @Test fun transitionVerifierRejectsChangedKnownPieceAndMissingPiece() {
+    @Test fun transitionVerifierAllowsMisclassifiedLevelButRejectsMissingPiece() {
         val expected = BoardState(listOf(2,1,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
         val wrongLevel = (0 until 16).map { index ->
             when (index) {
@@ -266,10 +266,24 @@ class BoardStateTest {
             }
         }
         val missing = wrongLevel.map { if (it.index == 1) it.copy(kind = CellKind.EMPTY, level = null) else it }
-        assertFalse(MoveTransitionVerifier.matches(expected, wrongLevel, emptySet()))
-        assertFalse(MoveTransitionVerifier.matches(expected, missing, emptySet()))
+        assertTrue("A structurally valid move must not be rejected solely because vision mislabeled a rat",
+            MoveTransitionVerifier.matches(expected, wrongLevel, emptySet()))
+        assertFalse("A predicted occupied cell may not disappear", MoveTransitionVerifier.matches(expected, missing, emptySet()))
     }
 
+
+    @Test fun transitionVerifierAcceptsOneSpawnAndMultipleLevelMisclassifications() {
+        val expected = BoardState(listOf(4,2,null,null, null,null,null,null, null,null,null,null, null,null,null,null))
+        val observed = (0 until 16).map { index ->
+            when (index) {
+                0 -> CellObservation(index, CellKind.OCCUPIED, 0L, 0.9f, 0)
+                1 -> CellObservation(index, CellKind.OCCUPIED, 1L, 0.9f, 7)
+                8 -> CellObservation(index, CellKind.OCCUPIED, 8L, 0.9f, 3)
+                else -> CellObservation(index, CellKind.EMPTY, index.toLong(), 0.9f)
+            }
+        }
+        assertTrue(MoveTransitionVerifier.matches(expected, observed, emptySet()))
+    }
 
     @Test fun transitionVerifierRejectsMisindexedObservations() {
         val expected = BoardState(listOf(2,null,null,null, null,null,null,null, null,null,null,null, null,null,null,null))

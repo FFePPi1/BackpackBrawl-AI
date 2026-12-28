@@ -111,6 +111,49 @@ object BoardRecognizer {
     }
 
     /**
+     * Learns the deterministic expected level for occupied cells that vision mislabeled.
+     * Only mismatching cells are stored, avoiding duplicate samples for already-correct rats.
+     */
+    fun learnPredictedBoard(
+        context: Context,
+        expectedBoard: BoardState,
+        observedBoard: List<CellObservation> = latestBoard
+    ): Int {
+        if (expectedBoard.cells.size != 16 || observedBoard.size != 16 ||
+            observedBoard.indices.any { observedBoard[it].index != it }) return 0
+        val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
+        val levels = (prefs.getString("rat_template_levels", "") ?: "")
+            .split(",").filter { it.isNotBlank() }.toMutableSet()
+        val editor = prefs.edit()
+        var learned = 0
+        var changed = false
+        for (index in 0 until 16) {
+            val expectedLevel = expectedBoard.cells[index] ?: continue
+            val cell = observedBoard[index]
+            if (cell.kind != CellKind.OCCUPIED || cell.level == expectedLevel ||
+                cell.features.size != 40 || cell.features.any { !it.isFinite() } ||
+                cell.features.take(24).sum() !in 2.5f..3.5f) continue
+            val key = "rat_template_$expectedLevel"
+            val sample = cell.features.joinToString(",")
+            val saved = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }
+            if (sample in saved) continue
+            editor.putString(key, (saved + sample).takeLast(MAX_SAMPLES_PER_LEVEL).joinToString("|"))
+            levels.add(expectedLevel.toString())
+            learned++
+            changed = true
+            AiDiagnosticLog.add(
+                "АВТООБУЧЕНИЕ УРОВНЯ: клетка=${index + 1}; распознано=${cell.level ?: "?"}; " +
+                    "ожидалось=$expectedLevel; confidence=${"%.2f".format(java.util.Locale.US, cell.confidence)}"
+            )
+        }
+        if (changed) {
+            editor.putString("rat_template_levels", levels.sorted().joinToString(",")).apply()
+            invalidateTemplateCache(prefs)
+        }
+        return learned
+    }
+
+    /**
      * Manual visual labels are 0=EMPTY and 1..1000=rat levels 0..999.
      * A confirmed rat sample is stored in BOTH the user-template matcher and
      * the normal rat-level matcher. This lets it remain recognizable after a
@@ -356,14 +399,19 @@ object BoardRecognizer {
                 AiDiagnosticLog.add("КЛЕТКА cell=" + (index + 1) + ": raw=" + rawSample.kind + "/" + rawConfidence + " refined=" + sample.kind + "/" + refinedConfidence + " fg=" + sample.foregroundCount + " component=" + sample.largestForegroundComponent)
             }
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
-            if (userMatch != null) {
+            val matched = matchLevel(sample.features, templates)
+            // Prefer the closer visual example. A newly learned deterministic post-swipe
+            // sample must be able to correct an older, broader manual visual match.
+            val userDistance = userMatch?.second ?: Float.MAX_VALUE
+            val levelDistance = matched?.let { (1f - it.second).coerceAtLeast(0f) * LEVEL_TEMPLATE_MAX_DISTANCE }
+                ?: Float.MAX_VALUE
+            if (userMatch != null && userDistance <= levelDistance) {
                 val label = userMatch.first
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
                     (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features)
             } else {
-                val matched = matchLevel(sample.features, templates)
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
                 val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
                 CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,

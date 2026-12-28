@@ -80,6 +80,7 @@ class AutoPlayController(
             return
         }
         AiDiagnosticLog.add("=== НОВЫЙ ЗАПУСК АВТОИГРЫ ===")
+        AiDiagnosticLog.add("AUTOPLAY_DIAGNOSTICS=2; transition=structural+visual-self-correction; spawn-learning=enabled")
         val prefs = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
         prefs.edit()
             .putInt("guide_templates_seen", 0)
@@ -142,6 +143,7 @@ class AutoPlayController(
 
     fun stop(message: String = "Автоигра остановлена.") {
         val caller = Throwable().stackTrace.drop(1).firstOrNull { !it.className.contains("AutoPlayController") }
+        AiDiagnosticLog.add("AUTOPLAY_STOP_EVENT: $message")
         AiDiagnosticLog.add("СТОП ПРИЧИНА: $message; вызов=${caller?.className}#${caller?.methodName}:${caller?.lineNumber}")
         running = false
         planningGeneration++ // Ignore any result still being calculated in the background.
@@ -378,21 +380,34 @@ class AutoPlayController(
             val transitionVerified = expected != null &&
                 matchesExpectedTransition(expected, board, pendingMerges.map { it.first }.toSet())
             if (transitionVerified) {
-                val spawnedLevels = expected?.cells?.indices?.mapNotNull { index ->
-                    if (expected.cells[index] == null && board[index].kind == CellKind.OCCUPIED)
+                val expectedBoard = expected!!
+                val correctedLevels = expectedBoard.cells.indices.mapNotNull { index ->
+                    val expectedLevel = expectedBoard.cells[index] ?: return@mapNotNull null
+                    val observedLevel = board[index].level
+                    if (observedLevel != expectedLevel) "${index + 1}:${observedLevel ?: "?"}->$expectedLevel" else null
+                }
+                val spawnedLevels = expectedBoard.cells.indices.mapNotNull { index ->
+                    if (expectedBoard.cells[index] == null && board[index].kind == CellKind.OCCUPIED)
                         board[index].level else null
-                }.orEmpty()
+                }
                 if (spawnedLevels.size == 1) recordObservedSpawnLevel(spawnedLevels.single())
-                val learnedMerges = BoardRecognizer.learnPredictedMerges(appContext, pendingMerges, board)
-                // Random spawn levels depend on the current board; never force them to level zero.
-                val learned = learnedMerges
+                val learned = BoardRecognizer.learnPredictedBoard(appContext, expectedBoard, board)
                 val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
                 stats.edit()
                     .putInt("autoplay_verified_moves", stats.getInt("autoplay_verified_moves", 0) + 1)
                     .putInt("autoplay_verified_merges", stats.getInt("autoplay_verified_merges", 0) + pendingMerges.size)
                     .putInt("autoplay_learned_samples", stats.getInt("autoplay_learned_samples", 0) + learned)
+                    .putInt("autoplay_corrected_levels", stats.getInt("autoplay_corrected_levels", 0) + correctedLevels.size)
                     .apply()
-                publishStatus("Ход подтверждён. Автоматически изучено примеров: $learned. Проверяю фактическое поле…")
+                AiDiagnosticLog.add(
+                    "ПЕРЕХОД СТРУКТУРНО ПОДТВЕРЖДЁН: ход=${lastMoveDirection?.name ?: "?"}; " +
+                        "исправления уровней=${correctedLevels.ifEmpty { listOf("нет") }.joinToString(",")}; " +
+                        "новые крысы=${spawnedLevels.joinToString(",").ifBlank { "нет" }}; обучено=$learned"
+                )
+                publishStatus(
+                    "Ход подтверждён. Исправлено уровней: ${correctedLevels.size}; " +
+                        "автообучение: $learned; новых крыс: ${spawnedLevels.size}. Продолжаю."
+                )
             } else {
                 val attemptedDirection = lastMoveDirection
                 val previousBoard = beforeBoardState
@@ -425,11 +440,17 @@ class AutoPlayController(
                 val differences = if (expectedCells.size == 16) (0 until 16).mapNotNull { index ->
                     if (expectedCells[index] != actual[index]) "${index + 1}:${expectedCells[index]}->${actual[index]}" else null
                 } else listOf("нет прогноза")
+                val expectedOccupied = expected?.cells?.indices?.filter { expected.cells[it] != null }?.toSet().orEmpty()
+                val actualOccupied = board.filter { it.kind == CellKind.OCCUPIED }.map { it.index }.toSet()
+                val missingCells = (expectedOccupied - actualOccupied).map { it + 1 }
+                val extraCells = (actualOccupied - expectedOccupied).map { it + 1 }
                 AiDiagnosticLog.add(
                     "ПЕРЕХОД НЕ СОВПАЛ: ход=${lastMoveDirection?.name ?: "?"}; " +
                         "слияния=${pendingMerges.joinToString { "${it.first + 1}:${it.second}" }}; " +
                         "ожидалось=${expectedCells.joinToString(",")}; факт=${actual.joinToString(",")}; " +
-                        "различия=${differences.joinToString(";")}"
+                        "различия=${differences.joinToString(";")}; " +
+                        "пропали клетки=${missingCells.ifEmpty { listOf("нет") }.joinToString(",")}; " +
+                        "лишние клетки=${extraCells.ifEmpty { listOf("нет") }.joinToString(",")}"
                 )
                 val stats = appContext.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
                 stats.edit()

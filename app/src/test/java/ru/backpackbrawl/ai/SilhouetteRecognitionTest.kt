@@ -23,6 +23,37 @@ class SilhouetteRecognitionTest {
     }
 
     @Test
+    fun userVisualMatcherRejectsTheSameAppearanceAssignedToTwoLevels() {
+        val sample = List(40) { index ->
+            when {
+                index < 24 -> if (index % 8 == 0) 1f else 0f
+                else -> ((index - 24) % 4) / 4f
+            }
+        }
+        val result = BoardRecognizer.matchUserVisualTemplateForTest(
+            mapOf(4 to listOf(sample), 5 to listOf(sample)),
+            sample
+        )
+        assertNull(result)
+    }
+
+    @Test
+    fun userVisualMatcherAcceptsAnExactUnambiguousSavedSample() {
+        val sample = List(40) { index ->
+            when {
+                index < 24 -> if (index % 8 == 0) 1f else 0f
+                else -> ((index - 24) % 4) / 4f
+            }
+        }
+        val result = BoardRecognizer.matchUserVisualTemplateForTest(
+            mapOf(4 to listOf(sample)),
+            sample
+        )
+        assertNotNull(result)
+        assertEquals(4, result!!.first)
+    }
+
+    @Test
     fun ambiguousSilhouetteDoesNotGetAConfidentWrongLevel() {
         val sameShape = listOf(0f, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
         val result = BoardRecognizer.matchSilhouetteForTest(

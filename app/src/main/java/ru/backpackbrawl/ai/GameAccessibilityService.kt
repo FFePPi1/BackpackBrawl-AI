@@ -309,7 +309,7 @@ class GameAccessibilityService : AccessibilityService() {
                 Toast.makeText(this, "Для пустой клетки нажми отдельную кнопку и подтверди выбор", Toast.LENGTH_LONG).show()
                 return
             }
-            val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label, target.index)
+            val ok = BoardRecognizer.saveUserVisualTemplate(this, targetFeatures, label, target.index, target.silhouetteMask.toList())
             if (!ok) {
                 Toast.makeText(this, "Образец не сохранён: в клетке недостаточно данных. Панель оставлена открытой.", Toast.LENGTH_LONG).show()
                 return

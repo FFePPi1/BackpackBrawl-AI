@@ -486,10 +486,10 @@ object BoardRecognizer {
             // a strong manually learned color match, causing the same rat to be queried
             // again and again even though the user had already taught it.
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
-                ?.let { (label, confidence) -> (label - 1) to confidence }
             val normalMatch = matchLevel(sample.features, templates)
             val confidentUserSilhouette = userSilhouetteMatch?.takeIf { it.second >= 0.25f }
             val confidentUserColor = userMatch?.takeIf { it.second >= 0.25f }
+                ?.let { (label, confidence) -> (label - 1) to confidence }
             val bundledSilhouette = if (confidentUserSilhouette == null)
                 matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
                     ?.takeIf { it.second >= 0.25f }
@@ -510,8 +510,8 @@ object BoardRecognizer {
             if (isDarkSilhouette && latestCaptureCount % 10L == 0L) {
                 AiDiagnosticLog.add(
                     "СИЛУЭТ cell=${index + 1}; maskMass=${"%.2f".format(java.util.Locale.US, sample.silhouetteMask.sum())}; " +
-                        "match=${silhouetteMatch?.first ?: "неоднозначно"}; " +
-                        "confidence=${"%.2f".format(java.util.Locale.US, silhouetteMatch?.second ?: 0f)}"
+                        "match=${(confidentUserSilhouette ?: bundledSilhouette)?.first ?: "неоднозначно"}; " +
+                        "confidence=${"%.2f".format(java.util.Locale.US, (confidentUserSilhouette ?: bundledSilhouette)?.second ?: 0f)}"
                 )
             }
             // Prefer the closer visual example. A newly learned deterministic post-swipe

@@ -42,7 +42,7 @@ object GitHubLogUploader {
                 append(crashReport)
             }
         }
-        val log = sanitize(combined).takeLast(250_000)
+        val log = sanitize(combined)
         if (log.isBlank()) {
             Toast.makeText(context, "Журнал пуст — сначала запусти автоигру", Toast.LENGTH_LONG).show()
             return

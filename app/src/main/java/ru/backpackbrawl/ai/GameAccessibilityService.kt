@@ -352,6 +352,14 @@ class GameAccessibilityService : AccessibilityService() {
                 })
             }
         } catch (_: Exception) { null }
+        val additions = try {
+            assets.open("rat_guide_additions.jpg").use { stream ->
+                BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inScaled = false
+                })
+            }
+        } catch (_: Exception) { null }
         val levelsStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
@@ -361,7 +369,7 @@ class GameAccessibilityService : AccessibilityService() {
         val ratNames = listOf(
             "коричневая", "чёрная", "серая", "фиолетовая",
             "зелёная", "панцирная", "оранжевая", "красная",
-            "золотая", "силуэт 9", "силуэт 10", "силуэт 11",
+            "золотая", "бронированная", "электрическая", "силуэт 11",
             "силуэт 12", "силуэт 13", "силуэт 14", "силуэт 15", "силуэт 16"
         )
         // Normalized crop centers for the exact 1080×2436 source screenshot.
@@ -384,22 +392,23 @@ class GameAccessibilityService : AccessibilityService() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = "Крыса уровня $level"
             }
-            if (guide != null) {
+            if (level in 9..10 && additions != null) {
+                val cellWidth = additions.width / 2
+                val left = if (level == 9) 0 else cellWidth
+                try {
+                    image.setImageBitmap(Bitmap.createBitmap(additions, left, 0, cellWidth, additions.height))
+                } catch (_: Exception) { image.setImageDrawable(null) }
+            } else if (guide != null) {
                 val (fx, fy) = spriteCenters[level]
                 val cx = (guide.width * fx).toInt()
                 val cy = (guide.height * fy).toInt()
-                // The original guide has 17 ordered sprites: 4 + 4 + 4 + 4 + 1.
-                // Levels 9–16 are already black silhouettes in that exact source image.
                 val cropW = (guide.width * 0.098f).toInt().coerceAtLeast(1)
                 val cropHeightFraction = if (level in 14..16) 0.05f else 0.035f
                 val cropH = (guide.height * cropHeightFraction).toInt().coerceAtLeast(1)
                 val left = (cx - cropW / 2).coerceIn(0, guide.width - cropW)
                 val top = (cy - cropH / 2).coerceIn(0, guide.height - cropH)
-                try {
-                    image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH))
-                } catch (_: Exception) {
-                    image.setImageDrawable(null)
-                }
+                try { image.setImageBitmap(Bitmap.createBitmap(guide, left, top, cropW, cropH)) }
+                catch (_: Exception) { image.setImageDrawable(null) }
             } else {
                 image.contentDescription = "Изображение крысы уровня $level не загрузилось"
                 image.setBackgroundColor(0xFF5A6068.toInt())
@@ -413,6 +422,7 @@ class GameAccessibilityService : AccessibilityService() {
             levelsStrip.addView(card, LinearLayout.LayoutParams(dp(60), dp(54)).apply { marginEnd = dp(3) })
         }
         guide?.recycle()
+        additions?.recycle()
         box.addView(horizontal, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)))
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // This picker only handles occupied cells; an empty-cell action

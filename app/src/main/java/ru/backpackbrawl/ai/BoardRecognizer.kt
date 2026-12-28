@@ -29,9 +29,9 @@ data class BoardSnapshot(
 object BoardRecognizer {
     private const val MAX_SAMPLES_PER_LEVEL = 12
     private const val FEATURE_VERSION = 4
-    private const val USER_TEMPLATE_MAX_DISTANCE = 0.42f
+    private const val USER_TEMPLATE_MAX_DISTANCE = 0.34f
     private const val LEVEL_TEMPLATE_MAX_DISTANCE = 0.32f
-    private const val TEMPLATE_MIN_MARGIN = 0.025f
+    private const val TEMPLATE_MIN_MARGIN = 0.045f
     private const val TEMPLATE_REVISION_KEY = "rat_templates_revision"
     private val templateCacheLock = Any()
     @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
@@ -337,9 +337,12 @@ object BoardRecognizer {
         // A manually labelled sample is a narrow visual class, not a wildcard.
         // Keep the conservative threshold, but record why a saved class was rejected.
         val margin = if (secondDistance < Float.MAX_VALUE) secondDistance - bestDistance else Float.MAX_VALUE
+        // Weak matches must not be promoted to high-confidence rat levels.
+        val visualConfidence = (1f - bestDistance / USER_TEMPLATE_MAX_DISTANCE).coerceIn(0f, 1f)
         val reason = when {
             bestLabel < 0 -> "no_templates"
             bestDistance > USER_TEMPLATE_MAX_DISTANCE -> "distance_over_limit"
+            visualConfidence < 0.25f -> "confidence_below_minimum"
             margin < TEMPLATE_MIN_MARGIN -> "ambiguous_margin"
             else -> "matched"
         }
@@ -497,7 +500,7 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features,
+                    (1f - userMatch.second / USER_TEMPLATE_MAX_DISTANCE).coerceIn(0f, 1f), level, sample.features,
                     sample.silhouetteMask)
             } else {
                 val finalKind = if (matched != null || isDarkSilhouette) CellKind.OCCUPIED else sample.kind

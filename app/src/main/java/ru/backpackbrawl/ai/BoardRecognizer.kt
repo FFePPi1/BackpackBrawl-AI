@@ -414,7 +414,8 @@ object BoardRecognizer {
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
             val normalMatch = matchLevel(sample.features, templates)
             val silhouetteMatch = matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
-            val isDarkSilhouette = isDarkRatAppearance(sample.features)
+            val isDarkSilhouette = isDarkRatAppearance(sample.features) &&
+                sample.foregroundCount >= 3 && sample.largestForegroundComponent >= 2
             // Black locked forms have nearly identical RGB histograms. Their outline mask
             // is a stronger identifier than color; if it is ambiguous, keep the level
             // unknown and let the existing one-time training prompt ask the user.
@@ -437,7 +438,7 @@ object BoardRecognizer {
                     (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features,
                     sample.silhouetteMask)
             } else {
-                val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
+                val finalKind = if (matched != null || isDarkSilhouette) CellKind.OCCUPIED else sample.kind
                 val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
                 CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
                     matched?.first, sample.features, sample.silhouetteMask)
@@ -737,7 +738,7 @@ object BoardRecognizer {
                 if (confirmedDistance <= 0.22f && !hasRatSilhouette) {
                     return Sample(CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features),
                         (1f - confirmedDistance / 0.22f).coerceIn(0.55f, 0.99f), sample.features,
-                        sample.foregroundCount, sample.largestForegroundComponent)
+                        sample.foregroundCount, sample.largestForegroundComponent, sample.silhouetteMask)
                 }
             }
         }
@@ -768,7 +769,7 @@ object BoardRecognizer {
         return when {
             distance <= 0.025f -> Sample(
                 CellKind.EMPTY, fingerprint(CellKind.EMPTY, sample.features), (1f - distance / 0.025f).coerceIn(0.75f, 0.98f), sample.features,
-                sample.foregroundCount, sample.largestForegroundComponent
+                sample.foregroundCount, sample.largestForegroundComponent, sample.silhouetteMask
             )
             // A changed baseline alone is not evidence of an occupied tile.
             distance >= 0.07f && sample.foregroundCount >= 4 && sample.largestForegroundComponent >= 3 ->

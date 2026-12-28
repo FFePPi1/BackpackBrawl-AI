@@ -1080,7 +1080,7 @@ object BoardRecognizer {
         mask: List<Float>,
         templates: Map<Int, List<Float>>
     ): Pair<Int, Float>? {
-        if (mask.size != 16 || templates.isEmpty()) return null
+        if (mask.size != 64 || templates.isEmpty()) return null
         val ranked = templates.mapNotNull { (level, candidate) ->
             if (candidate.size != 64) null else level to silhouetteMaskDistance(mask, candidate)
         }.sortedBy { it.second }

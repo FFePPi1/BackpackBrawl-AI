@@ -497,93 +497,140 @@ class GameAccessibilityService : AccessibilityService() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(0xF0222932.toInt())
         }
+        fun closeMemory() {
+            AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: закрыта")
+            removeTrainingPrompt()
+        }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
             text = "Память обучения ИИ"
-            textSize = 16f; setTextColor(0xFFFFFFFF.toInt())
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+            textSize = 16f
+            setTextColor(0xFFFFFFFF.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
         }
         val close = Button(this).apply {
             text = "✕"
             contentDescription = "Закрыть память обучения"
             isAllCaps = false
-            minWidth = dp(48)
-            setOnClickListener {
-                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: закрыта крестиком")
-                removeTrainingPrompt()
-            }
+            minWidth = dp(52)
+            minHeight = dp(44)
+            setOnClickListener { closeMemory() }
         }
         header.addView(title)
         header.addView(close)
-        val note = TextView(this).apply {
-            text = "Ряд — горизонталь (сверху вниз 1–4). Столбец — вертикаль (слева направо 1–4). Здесь можно удалить ошибочно сохранённые образцы."
-            textSize = 12f; setTextColor(0xFFE0E0E0.toInt())
-        }
-        box.addView(header); box.addView(note)
+        box.addView(header)
+        box.addView(TextView(this).apply {
+            text = "Список прокручивается. Удаление каждого образца и каждого типа требует отдельного подтверждения."
+            textSize = 12f
+            setTextColor(0xFFE0E0E0.toInt())
+        })
         box.addView(Button(this).apply {
-            text = "Сбросить всё обучение"; isAllCaps = false
+            text = "Сбросить всё обучение"
+            isAllCaps = false
             setOnClickListener {
                 android.app.AlertDialog.Builder(this@GameAccessibilityService)
                     .setTitle("Сбросить обучение крыс?")
-                    .setMessage("Удалятся старые образцы внешнего вида и сохранённые уровни. Калибровка 4×4 останется.")
+                    .setMessage("Удалятся сохранённые образцы внешнего вида и уровни. Калибровка 4×4 и настройки останутся.")
                     .setNegativeButton("Отмена", null)
                     .setPositiveButton("Сбросить") { _, _ ->
                         BoardRecognizer.resetRatLearning(this@GameAccessibilityService)
-                        removeTrainingPrompt()
+                        AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: подтверждён полный сброс")
+                        closeMemory()
                         Toast.makeText(this@GameAccessibilityService, "Старая память обучения очищена", Toast.LENGTH_LONG).show()
                     }
                     .show()
             }
         })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp((resources.displayMetrics.heightPixels / d * 0.48f).toInt().coerceAtLeast(180))
+            )
+            addView(list)
+        }
         val counts = BoardRecognizer.userTemplateCounts(this)
-        fun className(label: Int) = if (label == 0) "Пустая клетка" else "Крыса — уровень ${label - 1}"
+        fun className(label: Int) = if (label == 0) "Пустая клетка" else "Крыса — уровень " + (label - 1)
         if (counts.isEmpty()) {
-            box.addView(TextView(this).apply {
+            list.addView(TextView(this).apply {
                 text = "Сохранённых пользовательских образцов пока нет."
                 setTextColor(0xFFFFFFFF.toInt())
+                setPadding(0, dp(12), 0, dp(12))
             })
         } else {
             for ((label, count) in counts.toSortedMap()) {
-                box.addView(TextView(this).apply {
-                    text = "${className(label)} — образцов: $count"
-                    textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
+                list.addView(TextView(this).apply {
+                    text = className(label) + " — образцов: " + count
+                    textSize = 13f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(0, dp(8), 0, dp(4))
                 })
                 for (sampleIndex in 0 until count) {
-                    box.addView(Button(this).apply {
-                        text = "Удалить образец №${sampleIndex + 1}"
+                    list.addView(Button(this).apply {
+                        text = "Удалить образец №" + (sampleIndex + 1)
                         isAllCaps = false
                         setOnClickListener {
-                            BoardRecognizer.deleteUserTemplate(this@GameAccessibilityService, label, sampleIndex)
-                            removeTrainingPrompt()
-                            showTrainingMemory()
+                            android.app.AlertDialog.Builder(this@GameAccessibilityService)
+                                .setTitle("Удалить образец?")
+                                .setMessage(className(label) + ", образец №" + (sampleIndex + 1) + ". Остальные образцы останутся.")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Удалить") { _, _ ->
+                                    BoardRecognizer.deleteUserTemplate(this@GameAccessibilityService, label, sampleIndex)
+                                    AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: удалён образец label=" + label + " index=" + (sampleIndex + 1))
+                                    removeTrainingPrompt()
+                                    showTrainingMemory()
+                                }
+                                .show()
                         }
                     })
                 }
-                box.addView(Button(this).apply {
-                    text = "Удалить все образцы этого типа"; isAllCaps = false
+                list.addView(Button(this).apply {
+                    text = "Удалить все образцы этого типа"
+                    isAllCaps = false
                     setOnClickListener {
-                        BoardRecognizer.deleteUserTemplates(this@GameAccessibilityService, label)
-                        removeTrainingPrompt()
-                        showTrainingMemory()
+                        android.app.AlertDialog.Builder(this@GameAccessibilityService)
+                            .setTitle("Удалить все образцы?")
+                            .setMessage("Будут удалены все образцы: " + className(label) + ".")
+                            .setNegativeButton("Отмена", null)
+                            .setPositiveButton("Удалить") { _, _ ->
+                                BoardRecognizer.deleteUserTemplates(this@GameAccessibilityService, label)
+                                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: удалён весь класс label=" + label)
+                                removeTrainingPrompt()
+                                showTrainingMemory()
+                            }
+                            .show()
                     }
                 })
             }
         }
+        box.addView(scroll)
         box.addView(Button(this).apply {
-            text = "Закрыть"; isAllCaps = false
-            setOnClickListener {
-                AiDiagnosticLog.add("ПАМЯТЬ ОБУЧЕНИЯ: закрыта нижней кнопкой")
-                removeTrainingPrompt()
-            }
+            text = "Закрыть"
+            isAllCaps = false
+            minHeight = dp(44)
+            setOnClickListener { closeMemory() }
         })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(90) }
-        try { wm?.addView(box, lp); trainingPanel = box } catch (_: Exception) {
+        val lp = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(70)
+        }
+        try {
+            wm?.addView(box, lp)
+            trainingPanel = box
+        } catch (error: Exception) {
+            trainingPanel = null
+            AiDiagnosticLog.add("ОШИБКА открытия памяти обучения: " + error.javaClass.simpleName + ": " + error.message)
             Toast.makeText(this, "Не удалось открыть память обучения", Toast.LENGTH_LONG).show()
         }
     }

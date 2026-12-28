@@ -156,16 +156,8 @@ class MainActivity : Activity() {
                 }
                 .show()
         }
-        addButton(root, "СКОПИРОВАТЬ ПОЛНЫЙ ЛОГ") {
-            val fullLog = AiDiagnosticLog.exportSnapshot(this)
-            if (fullLog.isBlank()) toast("Журнал пуст")
-            else {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI — полный лог", fullLog))
-                toast("Полный лог скопирован: " + fullLog.lineSequence().count() + " строк")
-            }
-        }
-        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
+        addButton(root, "СКОПИРОВАТЬ ЛОГ ЧАСТЯМИ") { showLogCopyDialog() }
+        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { toast("Выгрузка временно отключена: исправляю безопасную отправку больших файлов. Журнал сохранён.") }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
@@ -179,7 +171,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
         if (intent?.getBooleanExtra("upload_diagnostic_log", false) == true) {
             intent.removeExtra("upload_diagnostic_log")
-            window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
+            window.decorView.post { toast("Выгрузка временно отключена для защиты журнала от перегрузки памяти.") }
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
@@ -209,6 +201,46 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showLogCopyDialog() {
+        val total = AiDiagnosticLog.fileSize()
+        if (total <= 0L) { toast("Журнал пуст"); return }
+        val chunkSize = 96 * 1024
+        val parts = ((total + chunkSize - 1) / chunkSize).toInt()
+        var part = 0
+        val info = TextView(this).apply { textSize = 15f; setPadding(24, 20, 24, 20) }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Копирование журнала частями")
+            .setView(info)
+            .setNeutralButton("Копировать часть", null)
+            .setNegativeButton("Назад", null)
+            .setPositiveButton("Следующая часть", null)
+            .create()
+        fun refresh() {
+            info.text = "Часть ${part + 1} из $parts\nРазмер журнала: $total байт\n\nКаждая часть копируется отдельно, чтобы не перегружать память телефона. После копирования вставляй части по порядку в один текстовый файл."
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).isEnabled = part > 0
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = part < parts - 1
+        }
+        dialog.setOnShowListener {
+            refresh()
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                Thread {
+                    val chunk = AiDiagnosticLog.readChunk(part.toLong() * chunkSize, chunkSize)
+                    runOnUiThread {
+                        if (chunk.isBlank()) toast("Не удалось прочитать часть журнала")
+                        else {
+                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI log part ${part + 1}/$parts", chunk))
+                            toast("Скопирована часть ${part + 1}/$parts")
+                        }
+                    }
+                }.start()
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener { part--; refresh() }
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { part++; refresh() }
+        }
+        dialog.show()
+    }
+
     private fun showAiJournal() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -218,7 +250,7 @@ class MainActivity : Activity() {
             textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
-            text = AiDiagnosticLog.snapshot().ifBlank {
+            text = AiDiagnosticLog.readTail().ifBlank {
                 "Журнал пока пуст. Запусти автоигру — здесь появятся распознанное поле, варианты, выбранный ход и причины остановки."
             }
         }
@@ -239,13 +271,8 @@ class MainActivity : Activity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val log = AiDiagnosticLog.snapshot()
-                if (log.isBlank()) toast("Журнал пуст")
-                else {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Backpack Brawl AI log", log))
-                    toast("Весь журнал скопирован")
-                }
+                dialog.dismiss()
+                showLogCopyDialog()
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 AiDiagnosticLog.clear()

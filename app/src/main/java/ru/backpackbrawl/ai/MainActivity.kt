@@ -196,7 +196,7 @@ class MainActivity : Activity() {
             }
             if (intent.getBooleanExtra("upload_diagnostic_log", false)) {
                 intent.removeExtra("upload_diagnostic_log")
-                window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
+                Toast.makeText(this, "Выгрузка временно отключена: безопасная отправка больших журналов ещё исправляется.", Toast.LENGTH_LONG).show()
             }
         }
     }

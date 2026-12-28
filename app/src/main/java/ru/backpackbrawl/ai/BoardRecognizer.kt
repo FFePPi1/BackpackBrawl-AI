@@ -256,11 +256,9 @@ object BoardRecognizer {
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
         if (sampleIndex !in samples.indices) return false
         samples.removeAt(sampleIndex)
-        val maskKey = "user_visual_mask_templates_$label"
-        val masks = (prefs.getString(maskKey, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
-        if (sampleIndex in masks.indices) masks.removeAt(sampleIndex)
-        prefs.edit().putString(key, samples.joinToString("|"))
-            .putString(maskKey, masks.joinToString("|")).apply()
+        // Outline samples are stored independently because older visual templates
+        // may predate silhouette masks; deleting one color sample must not shift mask indices.
+        prefs.edit().putString(key, samples.joinToString("|")).apply()
         invalidateTemplateCache(prefs)
         return true
     }

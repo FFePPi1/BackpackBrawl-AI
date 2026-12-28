@@ -264,8 +264,17 @@ object BoardRecognizer {
             val ratKey = "rat_template_${label - 1}"
             val ratSamples = (prefs.getString(ratKey, "") ?: "").split("|").filter { it.isNotBlank() }
             editor.putString(ratKey, ratSamples.filterNot { it == removedSample }.joinToString("|"))
+            val maskKey = "user_visual_mask_templates_$label"
+            val masks = (prefs.getString(maskKey, "") ?: "").split("|").filter { it.isNotBlank() }
+            // Mask and color samples are aligned when their counts match. For older
+            // data with different counts, clear the masks for this class rather than
+            // leave a deleted sample active through the silhouette matcher.
+            if (masks.size == samples.size + 1) {
+                editor.putString(maskKey, masks.filterIndexed { index, _ -> index != sampleIndex }.joinToString("|"))
+            } else {
+                editor.remove(maskKey)
+            }
         }
-        // Outline samples are independent because older color samples may not have masks.
         editor.apply()
         invalidateTemplateCache(prefs)
         return true

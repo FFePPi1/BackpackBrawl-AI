@@ -1037,9 +1037,9 @@ object BoardRecognizer {
     private fun isDarkRatAppearance(features: List<Float>): Boolean {
         if (features.size != 40) return false
         // Each RGB histogram occupies eight bins. Black sprites concentrate in bins 0-1.
-        val darkMass = (0..2).sumOf { channel ->
+        val darkMass = (0..2).map { channel ->
             features[channel * 8] + features[channel * 8 + 1]
-        } / 3f
+        }.sum() / 3f
         return darkMass >= 0.72f
     }
 

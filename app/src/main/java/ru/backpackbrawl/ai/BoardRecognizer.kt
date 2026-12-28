@@ -15,7 +15,8 @@ data class CellObservation(
     val fingerprint: Long,
     val confidence: Float,
     val level: Int? = null,
-    val features: List<Float> = emptyList()
+    val features: List<Float> = emptyList(),
+    val silhouetteMask: List<Float> = emptyList()
 )
 
 data class BoardSnapshot(
@@ -36,7 +37,7 @@ object BoardRecognizer {
     @Volatile private var cachedTemplatesRevision = Long.MIN_VALUE
     @Volatile private var cachedRatTemplates: Map<Int, List<List<Float>>> = emptyMap()
     @Volatile private var cachedUserTemplates: Map<Int, List<List<Float>>> = emptyMap()
-    @Volatile private var cachedBundledGuideTemplates: Map<Int, List<Float>>? = null
+    @Volatile private var cachedBundledGuideTemplates: Map<Int, Pair<List<Float>, List<Float>>>? = null
     private val frames = AtomicLong(0)
     private val captures = AtomicLong(0)
     // Limit expensive pixel analysis to a useful cadence instead of processing every display frame.
@@ -389,9 +390,13 @@ object BoardRecognizer {
         // Seed all 17 evolution stages, including the locked black silhouettes.
         // The bundled guide image is stable even when the in-game guide only shows
         // the first ten stages or the later stages are still locked.
-        loadBundledGuideTemplates(context).forEach { (level, features) ->
-            templates[level] = listOf(features) + (templates[level] ?: emptyList())
+        val bundledGuideTemplates = loadBundledGuideTemplates(context)
+        bundledGuideTemplates.forEach { (level, descriptor) ->
+            templates[level] = listOf(descriptor.first) + (templates[level] ?: emptyList())
         }
+        val bundledSilhouetteMasks = bundledGuideTemplates
+            .filterKeys { it >= 9 }
+            .mapValues { it.value.second }
         // Decode persisted user samples once per frame, not once for every board cell.
         val userTemplates = cachedUserVisualTemplates(prefs)
         val guideTemplates = loadGuideTemplates(pixels, image.width, image.height, rowStride, pixelStride, xs, ys, cellW, cellH)
@@ -407,7 +412,18 @@ object BoardRecognizer {
                 AiDiagnosticLog.add("КЛЕТКА cell=" + (index + 1) + ": raw=" + rawSample.kind + "/" + rawConfidence + " refined=" + sample.kind + "/" + refinedConfidence + " fg=" + sample.foregroundCount + " component=" + sample.largestForegroundComponent)
             }
             val userMatch = matchUserVisualTemplate(userTemplates, sample.features, index)
-            val matched = matchLevel(sample.features, templates)
+            val normalMatch = matchLevel(sample.features, templates)
+            val silhouetteMatch = matchBundledSilhouette(sample.silhouetteMask, bundledSilhouetteMasks)
+            val isDarkSilhouette = isDarkRatAppearance(sample.features)
+            // Black locked forms have nearly identical RGB histograms. Their outline mask
+            // is a stronger identifier than color; if it is ambiguous, keep the level
+            // unknown and let the existing one-time training prompt ask the user.
+            val matched = when {
+                isDarkSilhouette && silhouetteMatch != null -> silhouetteMatch
+                isDarkSilhouette && normalMatch != null && normalMatch.first < 9 &&
+                    normalMatch.second < 0.60f -> null
+                else -> normalMatch
+            }
             // Prefer the closer visual example. A newly learned deterministic post-swipe
             // sample must be able to correct an older, broader manual visual match.
             val userDistance = userMatch?.second ?: Float.MAX_VALUE
@@ -418,12 +434,13 @@ object BoardRecognizer {
                 val kind = if (label == 0) CellKind.EMPTY else CellKind.OCCUPIED
                 val level = if (label >= 1) label - 1 else null
                 CellObservation(index, kind, fingerprint(kind, sample.features),
-                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features)
+                    (1f - userMatch.second / 0.50f).coerceIn(0.55f, 0.99f), level, sample.features,
+                    sample.silhouetteMask)
             } else {
                 val finalKind = if (matched != null) CellKind.OCCUPIED else sample.kind
                 val finalFingerprint = if (matched != null) fingerprint(CellKind.OCCUPIED, sample.features) else sample.fingerprint
                 CellObservation(index, finalKind, finalFingerprint, matched?.second ?: sample.confidence,
-                    matched?.first, sample.features)
+                    matched?.first, sample.features, sample.silhouetteMask)
             }
         }
         // Animation changes sprite pixels every frame. Autoplay needs a logical
@@ -526,7 +543,15 @@ object BoardRecognizer {
         return GridGeometry(centers, cellW, cellH)
     }
 
-    private data class Sample(val kind: CellKind, val fingerprint: Long, val confidence: Float, val features: List<Float>, val foregroundCount: Int = 0, val largestForegroundComponent: Int = 0)
+    private data class Sample(
+        val kind: CellKind,
+        val fingerprint: Long,
+        val confidence: Float,
+        val features: List<Float>,
+        val foregroundCount: Int = 0,
+        val largestForegroundComponent: Int = 0,
+        val silhouetteMask: List<Float> = emptyList()
+    )
 
     private fun sampleCell(pixels: ByteBuffer, imageWidth: Int, imageHeight: Int, rowStride: Int, pixelStride: Int, cx: Float, cy: Float, w: Float, h: Float): Sample {
         var sum = 0.0
@@ -680,7 +705,15 @@ object BoardRecognizer {
             spatial.add(if (count == 0) 0f else local / count)
         }
         val features = histogram.map { it / histogramCount } + spatial
-        return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent)
+        val silhouetteMask = ArrayList<Float>(16)
+        for (gy in 0..3) for (gx in 0..3) {
+            var foregroundInBlock = 0
+            for (dy in 0..1) for (dx in 0..1) {
+                if (foreground[(gy * 2 + dy) * 8 + gx * 2 + dx]) foregroundInBlock++
+            }
+            silhouetteMask.add(foregroundInBlock / 4f)
+        }
+        return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent, silhouetteMask)
     }
 
     /**
@@ -862,7 +895,7 @@ object BoardRecognizer {
      * Normalized coordinates keep the crops valid if the asset is recompressed
      * or its resolution changes. These templates include the black locked forms.
      */
-    private fun loadBundledGuideTemplates(context: Context): Map<Int, List<Float>> {
+    private fun loadBundledGuideTemplates(context: Context): Map<Int, Pair<List<Float>, List<Float>>> {
         cachedBundledGuideTemplates?.let { return it }
         synchronized(templateCacheLock) {
             cachedBundledGuideTemplates?.let { return it }
@@ -881,7 +914,7 @@ object BoardRecognizer {
                 // Each crop is centered on the sprite and excludes the adjacent arrow.
                 val columns = floatArrayOf(193f, 310f, 430f, 548f)
                 val rows = floatArrayOf(430f, 514f, 606f, 697f)
-                val result = LinkedHashMap<Int, List<Float>>()
+                val result = LinkedHashMap<Int, Pair<List<Float>, List<Float>>>()
                 var level = 0
                 for (y in rows) for (x in columns) {
                     val features = sampleBitmapFeatures(
@@ -889,7 +922,7 @@ object BoardRecognizer {
                         x / 819f * bitmap.width,
                         y / 1792f * bitmap.height,
                         130f / 819f * bitmap.width,
-                        100f / 1792f * bitmap.height
+                        130f / 1792f * bitmap.height
                     )
                     if (features != null) result[level] = features
                     level++
@@ -899,7 +932,7 @@ object BoardRecognizer {
                     194f / 819f * bitmap.width,
                     786f / 1792f * bitmap.height,
                     130f / 819f * bitmap.width,
-                    110f / 1792f * bitmap.height
+                    140f / 1792f * bitmap.height
                 )
                 if (finalFeatures != null) result[16] = finalFeatures
                 cachedBundledGuideTemplates = result
@@ -921,7 +954,7 @@ object BoardRecognizer {
         cy: Float,
         w: Float,
         h: Float
-    ): List<Float>? {
+    ): Pair<List<Float>, List<Float>>? {
         val red = IntArray(64)
         val green = IntArray(64)
         val blue = IntArray(64)
@@ -979,8 +1012,65 @@ object BoardRecognizer {
             }
             spatial.add(if (count == 0) 0f else local / count)
         }
-        return histogram.map { it / denominator } + spatial
+        val mask = ArrayList<Float>(16)
+        for (gy in 0..3) for (gx in 0..3) {
+            var occupied = 0
+            for (dy in 0..1) for (dx in 0..1) {
+                if (foreground[(gy * 2 + dy) * 8 + gx * 2 + dx]) occupied++
+            }
+            mask.add(occupied / 4f)
+        }
+        return (histogram.map { it / denominator } + spatial) to mask
     }
+
+    private fun isDarkRatAppearance(features: List<Float>): Boolean {
+        if (features.size != 40) return false
+        // Each RGB histogram occupies eight bins. Black sprites concentrate in bins 0-1.
+        val darkMass = (0..2).sumOf { channel ->
+            features[channel * 8] + features[channel * 8 + 1]
+        } / 3f
+        return darkMass >= 0.72f
+    }
+
+    private fun matchBundledSilhouette(
+        mask: List<Float>,
+        templates: Map<Int, List<Float>>
+    ): Pair<Int, Float>? {
+        if (mask.size != 16 || templates.isEmpty()) return null
+        val ranked = templates.mapNotNull { (level, candidate) ->
+            if (candidate.size != 16) null else level to silhouetteMaskDistance(mask, candidate)
+        }.sortedBy { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        val second = ranked.getOrNull(1)?.second ?: Float.MAX_VALUE
+        val margin = second - best.second
+        if (best.second > 0.34f || margin < 0.045f) return null
+        return best.first to (1f - best.second / 0.34f).coerceIn(0f, 1f)
+    }
+
+    private fun silhouetteMaskDistance(a: List<Float>, b: List<Float>): Float {
+        if (a.size != 16 || b.size != 16) return Float.MAX_VALUE
+        var best = Float.MAX_VALUE
+        for (shiftY in -1..1) for (shiftX in -1..1) {
+            var difference = 0f
+            var mass = 0f
+            for (y in -1..4) for (x in -1..4) {
+                val av = if (x in 0..3 && y in 0..3) a[y * 4 + x] else 0f
+                val bx = x - shiftX
+                val by = y - shiftY
+                val bv = if (bx in 0..3 && by in 0..3) b[by * 4 + bx] else 0f
+                val delta = av - bv
+                difference += delta * delta
+                mass += maxOf(av, bv)
+            }
+            best = minOf(best, difference / maxOf(0.35f, mass / 4f))
+        }
+        return best
+    }
+
+    internal fun matchSilhouetteForTest(
+        mask: List<Float>,
+        templates: Map<Int, List<Float>>
+    ): Pair<Int, Float>? = matchBundledSilhouette(mask, templates)
 
     internal fun matchLevelForTest(
         features: List<Float>,

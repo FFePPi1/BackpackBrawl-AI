@@ -188,7 +188,7 @@ object BoardRecognizer {
         if (label >= 1) {
             // Keep a separate outline sample as well: black silhouettes can share
             // nearly identical RGB histograms, but their foreground shapes differ.
-            if (silhouetteMask.size == 16 && silhouetteMask.all { it.isFinite() }) {
+            if (silhouetteMask.size == 64 && silhouetteMask.all { it.isFinite() }) {
                 val maskKey = "user_visual_mask_templates_$label"
                 val maskSamples = (prefs.getString(maskKey, "") ?: "").split("|").filter { it.isNotBlank() }
                 val maskSample = silhouetteMask.joinToString(",")
@@ -292,7 +292,7 @@ object BoardRecognizer {
             val label = key.removePrefix("user_visual_mask_templates_").toIntOrNull()
                 ?.takeIf { it in 1..1000 } ?: return@mapNotNull null
             val samples = (prefs.getString(key, "") ?: "").split("|").mapNotNull { sample ->
-                sample.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 16 }
+                sample.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 64 }
             }
             if (samples.isEmpty()) null else label to samples
         }.toMap()
@@ -302,7 +302,7 @@ object BoardRecognizer {
         mask: List<Float>,
         templates: Map<Int, List<List<Float>>>
     ): Pair<Int, Float>? {
-        if (mask.size != 16 || templates.isEmpty()) return null
+        if (mask.size != 64 || templates.isEmpty()) return null
         val ranked = templates.mapNotNull { (label, samples) ->
             val distance = samples.minOfOrNull { silhouetteMaskDistance(mask, it) } ?: return@mapNotNull null
             label to distance
@@ -763,14 +763,7 @@ object BoardRecognizer {
             spatial.add(if (count == 0) 0f else local / count)
         }
         val features = histogram.map { it / histogramCount } + spatial
-        val silhouetteMask = ArrayList<Float>(16)
-        for (gy in 0..3) for (gx in 0..3) {
-            var foregroundInBlock = 0
-            for (dy in 0..1) for (dx in 0..1) {
-                if (foreground[(gy * 2 + dy) * 8 + gx * 2 + dx]) foregroundInBlock++
-            }
-            silhouetteMask.add(foregroundInBlock / 4f)
-        }
+        val silhouetteMask = foreground.map { if (it) 1f else 0f }
         return Sample(kind, fingerprint(kind, features), confidence, features, foregroundCount, largestComponent, silhouetteMask)
     }
 
@@ -1070,14 +1063,7 @@ object BoardRecognizer {
             }
             spatial.add(if (count == 0) 0f else local / count)
         }
-        val mask = ArrayList<Float>(16)
-        for (gy in 0..3) for (gx in 0..3) {
-            var occupied = 0
-            for (dy in 0..1) for (dx in 0..1) {
-                if (foreground[(gy * 2 + dy) * 8 + gx * 2 + dx]) occupied++
-            }
-            mask.add(occupied / 4f)
-        }
+        val mask = foreground.map { if (it) 1f else 0f }
         return (histogram.map { it / denominator } + spatial) to mask
     }
 
@@ -1096,7 +1082,7 @@ object BoardRecognizer {
     ): Pair<Int, Float>? {
         if (mask.size != 16 || templates.isEmpty()) return null
         val ranked = templates.mapNotNull { (level, candidate) ->
-            if (candidate.size != 16) null else level to silhouetteMaskDistance(mask, candidate)
+            if (candidate.size != 64) null else level to silhouetteMaskDistance(mask, candidate)
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.getOrNull(1)?.second ?: Float.MAX_VALUE
@@ -1106,21 +1092,21 @@ object BoardRecognizer {
     }
 
     private fun silhouetteMaskDistance(a: List<Float>, b: List<Float>): Float {
-        if (a.size != 16 || b.size != 16) return Float.MAX_VALUE
+        if (a.size != 64 || b.size != 64) return Float.MAX_VALUE
         var best = Float.MAX_VALUE
         for (shiftY in -1..1) for (shiftX in -1..1) {
             var difference = 0f
             var mass = 0f
-            for (y in -1..4) for (x in -1..4) {
-                val av = if (x in 0..3 && y in 0..3) a[y * 4 + x] else 0f
+            for (y in -1..8) for (x in -1..8) {
+                val av = if (x in 0..7 && y in 0..7) a[y * 8 + x] else 0f
                 val bx = x - shiftX
                 val by = y - shiftY
-                val bv = if (bx in 0..3 && by in 0..3) b[by * 4 + bx] else 0f
+                val bv = if (bx in 0..7 && by in 0..7) b[by * 8 + bx] else 0f
                 val delta = av - bv
                 difference += delta * delta
                 mass += maxOf(av, bv)
             }
-            best = minOf(best, difference / maxOf(0.35f, mass / 4f))
+            best = minOf(best, difference / maxOf(1f, mass / 16f))
         }
         return best
     }

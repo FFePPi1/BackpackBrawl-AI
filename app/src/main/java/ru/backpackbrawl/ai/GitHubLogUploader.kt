@@ -33,16 +33,7 @@ object GitHubLogUploader {
     private val main = Handler(Looper.getMainLooper())
 
     fun uploadOrConfigure(context: Context, rawLog: String) {
-        val crashFile = java.io.File(context.applicationContext.filesDir, "last_crash.txt")
-        val crashReport = try { if (crashFile.exists()) crashFile.readText(Charsets.UTF_8) else "" } catch (_: Exception) { "" }
-        val combined = buildString {
-            if (rawLog.isNotBlank()) append(rawLog)
-            if (crashReport.isNotBlank()) {
-                append("\\n\\n===== ПОСЛЕДНИЙ АВАРИЙНЫЙ ОТЧЁТ =====\\n")
-                append(crashReport)
-            }
-        }
-        val log = sanitize(combined)
+        val log = sanitize(rawLog)
         if (log.isBlank()) {
             Toast.makeText(context, "Журнал пуст — сначала запусти автоигру", Toast.LENGTH_LONG).show()
             return

@@ -158,6 +158,7 @@ class MainActivity : Activity() {
                 .show()
         }
         addButton(root, "СОХРАНИТЬ ЛОГ В ФАЙЛ НА ТЕЛЕФОН") { saveLogToPhone() }
+        addButton(root, "ОТПРАВИТЬ ВЕСЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this) }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
@@ -171,7 +172,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
         if (intent?.getBooleanExtra("upload_diagnostic_log", false) == true) {
             intent.removeExtra("upload_diagnostic_log")
-            window.decorView.post { toast("Выгрузка временно отключена для защиты журнала от перегрузки памяти.") }
+            window.decorView.post { GitHubLogUploader.uploadOrConfigure(this) }
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
@@ -196,7 +197,7 @@ class MainActivity : Activity() {
             }
             if (intent.getBooleanExtra("upload_diagnostic_log", false)) {
                 intent.removeExtra("upload_diagnostic_log")
-                Toast.makeText(this, "Выгрузка временно отключена: безопасная отправка больших журналов ещё исправляется.", Toast.LENGTH_LONG).show()
+                GitHubLogUploader.uploadOrConfigure(this)
             }
         }
     }
@@ -232,6 +233,11 @@ class MainActivity : Activity() {
             }
         }
         content.addView(logView)
+        content.addView(Button(this).apply {
+            text = "ОТПРАВИТЬ ВЕСЬ ЛОГ В GITHUB"
+            isAllCaps = false
+            setOnClickListener { GitHubLogUploader.uploadOrConfigure(this@MainActivity) }
+        })
         val scroll = ScrollView(this).apply {
             addView(content)
             layoutParams = ViewGroup.LayoutParams(

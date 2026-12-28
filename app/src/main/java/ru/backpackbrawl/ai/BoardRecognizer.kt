@@ -390,7 +390,7 @@ object BoardRecognizer {
         // Seed all 17 evolution stages, including the locked black silhouettes.
         // The bundled guide image is stable even when the in-game guide only shows
         // the first ten stages or the later stages are still locked.
-        val bundledGuideTemplates = loadBundledGuideTemplates(context)
+        val bundledGuideTemplates = loadBundledGuideTemplates(ctx)
         bundledGuideTemplates.forEach { (level, descriptor) ->
             templates[level] = listOf(descriptor.first) + (templates[level] ?: emptyList())
         }

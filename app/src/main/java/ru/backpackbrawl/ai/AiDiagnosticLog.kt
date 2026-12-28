@@ -48,6 +48,28 @@ object AiDiagnosticLog {
 
     fun fileSize(): Long = synchronized(lock) { logFile?.takeIf { it.exists() }?.length() ?: 0L }
 
+    /** Copies a stable-size snapshot to the supplied stream without loading the journal into memory. */
+    fun copyTo(output: java.io.OutputStream): Long {
+        val snapshot = synchronized(lock) {
+            val file = logFile?.takeIf { it.exists() } ?: return 0L
+            file to file.length()
+        }
+        val file = snapshot.first
+        var remaining = snapshot.second
+        var copied = 0L
+        java.io.BufferedInputStream(file.inputStream()).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (remaining > 0L) {
+                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                copied += count
+                remaining -= count
+            }
+        }
+        output.flush()
+        return copied
+    }
     fun readChunk(offset: Long, maxBytes: Int = 96 * 1024): String = synchronized(lock) {
         try {
             val file = logFile?.takeIf { it.exists() } ?: return@synchronized ""

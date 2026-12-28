@@ -1,26 +1,64 @@
 package ru.backpackbrawl.ai
 
+import android.content.Context
+import android.os.SystemClock
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Session-only in-memory diagnostic log. A fresh process starts with an empty journal. */
+/** Durable append-only diagnostic journal. */
 object AiDiagnosticLog {
-    private const val MAX_ENTRIES = 1200
+    private const val FILE_NAME = "diagnostic.log"
+    private const val MAX_FILE_BYTES = 64L * 1024L * 1024L
     private val lock = Any()
-    private val entries = ArrayDeque<String>()
-    private val formatter = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+    @Volatile private var logFile: File? = null
+    private val formatter = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US) }
+    private val processStartedAt = SystemClock.elapsedRealtime()
+    private var limitWarningWritten = false
 
-    fun add(message: String) {
+    fun initialize(context: Context) {
         synchronized(lock) {
-            entries.addLast("[${formatter.get().format(Date())}] $message")
-            while (entries.size > MAX_ENTRIES) entries.removeFirst()
+            val file = File(context.applicationContext.filesDir, FILE_NAME)
+            logFile = file
+            appendLocked("=== LOGGER_READY file=" + file.name + " existingBytes=" + (if (file.exists()) file.length() else 0) + " ===")
         }
     }
 
-    fun snapshot(): String = synchronized(lock) { entries.joinToString("\n") }
+    fun add(message: String) {
+        synchronized(lock) { appendLocked(message) }
+    }
+
+    private fun appendLocked(message: String) {
+        val file = logFile ?: return
+        val line = "[" + formatter.get().format(Date()) + " +" + SystemClock.elapsedRealtime() + "ms] " + message + "\n"
+        try {
+            if ((if (file.exists()) file.length() else 0L) + line.toByteArray(Charsets.UTF_8).size > MAX_FILE_BYTES) {
+                if (!limitWarningWritten) {
+                    limitWarningWritten = true
+                    file.appendText("[LOG_LIMIT_REACHED] Файл достиг 64 MiB; старые записи не удалены, новые события не записываются.\n", Charsets.UTF_8)
+                }
+                return
+            }
+            file.appendText(line, Charsets.UTF_8)
+        } catch (_: Exception) {
+            // Diagnostics must never crash normal bot operation.
+        }
+    }
+
+    fun snapshot(): String = synchronized(lock) {
+        try { logFile?.takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty() } catch (_: Exception) { "" }
+    }
 
     fun clear() {
-        synchronized(lock) { entries.clear() }
+        synchronized(lock) {
+            try {
+                logFile?.writeText("", Charsets.UTF_8)
+                limitWarningWritten = false
+                appendLocked("=== LOG_CLEARED_BY_USER ===")
+            } catch (_: Exception) { }
+        }
     }
+
+    fun elapsedSinceProcessStartMs(): Long = (SystemClock.elapsedRealtime() - processStartedAt).coerceAtLeast(0L)
 }

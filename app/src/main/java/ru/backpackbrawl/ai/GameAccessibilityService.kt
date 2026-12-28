@@ -553,15 +553,18 @@ class GameAccessibilityService : AccessibilityService() {
             )
             addView(list)
         }
-        val counts = BoardRecognizer.userTemplateCounts(this)
         fun className(label: Int) = if (label == 0) "Пустая клетка" else "Крыса — уровень " + (label - 1)
-        if (counts.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "Сохранённых пользовательских образцов пока нет."
-                setTextColor(0xFFFFFFFF.toInt())
-                setPadding(0, dp(12), 0, dp(12))
-            })
-        } else {
+        fun renderSamples() {
+            list.removeAllViews()
+            val counts = BoardRecognizer.userTemplateCounts(this)
+            if (counts.isEmpty()) {
+                list.addView(TextView(this).apply {
+                    text = "Сохранённых пользовательских образцов пока нет."
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(0, dp(12), 0, dp(12))
+                })
+                return
+            }
             for ((label, count) in counts.toSortedMap()) {
                 list.addView(TextView(this).apply {
                     text = className(label) + " — образцов: " + count
@@ -574,47 +577,34 @@ class GameAccessibilityService : AccessibilityService() {
                         text = "Удалить образец №" + (sampleIndex + 1)
                         isAllCaps = false
                         setOnClickListener {
-                            android.app.AlertDialog.Builder(this@GameAccessibilityService)
-                                .setTitle("Удалить образец?")
-                                .setMessage(className(label) + ", образец №" + (sampleIndex + 1) + ". Остальные образцы останутся.")
-                                .setNegativeButton("Отмена", null)
-                                .setPositiveButton("Удалить") { dialog, _ ->
-                                    // Do not tear down and recreate an accessibility overlay
-                                    // while its confirmation dialog is still being dismissed.
-                                    try {
-                                        val deleted = BoardRecognizer.deleteUserTemplate(
-                                            this@GameAccessibilityService, label, sampleIndex
-                                        )
-                                        AiDiagnosticLog.add(
-                                            "ПАМЯТЬ ОБУЧЕНИЯ: удаление образца label=" + label +
-                                                " index=" + (sampleIndex + 1) + " result=" + deleted
-                                        )
-                                        dialog.dismiss()
-                                        Handler(Looper.getMainLooper()).postDelayed({
-                                            try {
-                                                removeTrainingPrompt()
-                                                showTrainingMemory()
-                                            } catch (error: Exception) {
-                                                AiDiagnosticLog.add(
-                                                    "ОШИБКА обновления памяти после удаления: " +
-                                                        error.javaClass.simpleName + ": " + error.message
-                                                )
-                                            }
-                                        }, 250L)
-                                    } catch (error: Exception) {
-                                        AiDiagnosticLog.add(
-                                            "ОШИБКА удаления образца label=" + label + " index=" +
-                                                (sampleIndex + 1) + ": " + error.javaClass.simpleName +
-                                                ": " + error.message
-                                        )
-                                        Toast.makeText(
-                                            this@GameAccessibilityService,
-                                            "Не удалось удалить образец. Подробности записаны в лог.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
-                                .show()
+                            // Delete immediately: no AlertDialog. Refresh the existing
+                            // overlay in place so Android never has to dismiss/recreate it.
+                            try {
+                                val deleted = BoardRecognizer.deleteUserTemplate(
+                                    this@GameAccessibilityService, label, sampleIndex
+                                )
+                                AiDiagnosticLog.add(
+                                    "ПАМЯТЬ ОБУЧЕНИЯ: удаление образца без подтверждения label=" +
+                                        label + " index=" + (sampleIndex + 1) + " result=" + deleted
+                                )
+                                renderSamples()
+                                Toast.makeText(
+                                    this@GameAccessibilityService,
+                                    if (deleted) "Образец удалён" else "Образец не найден",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } catch (error: Exception) {
+                                AiDiagnosticLog.add(
+                                    "ОШИБКА удаления образца label=" + label + " index=" +
+                                        (sampleIndex + 1) + ": " + error.javaClass.simpleName +
+                                        ": " + error.message
+                                )
+                                Toast.makeText(
+                                    this@GameAccessibilityService,
+                                    "Ошибка удаления образца: " + (error.message ?: error.javaClass.simpleName),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     })
                 }
@@ -622,48 +612,36 @@ class GameAccessibilityService : AccessibilityService() {
                     text = "Удалить все образцы этого типа"
                     isAllCaps = false
                     setOnClickListener {
-                        android.app.AlertDialog.Builder(this@GameAccessibilityService)
-                            .setTitle("Удалить все образцы?")
-                            .setMessage("Будут удалены все образцы: " + className(label) + ".")
-                            .setNegativeButton("Отмена", null)
-                            .setPositiveButton("Удалить") { dialog, _ ->
-                                try {
-                                    val deleted = BoardRecognizer.deleteUserTemplates(
-                                        this@GameAccessibilityService, label
-                                    )
-                                    AiDiagnosticLog.add(
-                                        "ПАМЯТЬ ОБУЧЕНИЯ: удаление класса label=" + label +
-                                            " result=" + deleted
-                                    )
-                                    dialog.dismiss()
-                                    Handler(Looper.getMainLooper()).postDelayed({
-                                        try {
-                                            removeTrainingPrompt()
-                                            showTrainingMemory()
-                                        } catch (error: Exception) {
-                                            AiDiagnosticLog.add(
-                                                "ОШИБКА обновления памяти после удаления класса: " +
-                                                    error.javaClass.simpleName + ": " + error.message
-                                            )
-                                        }
-                                    }, 250L)
-                                } catch (error: Exception) {
-                                    AiDiagnosticLog.add(
-                                        "ОШИБКА удаления класса label=" + label + ": " +
-                                            error.javaClass.simpleName + ": " + error.message
-                                    )
-                                    Toast.makeText(
-                                        this@GameAccessibilityService,
-                                        "Не удалось удалить образцы. Подробности записаны в лог.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            .show()
+                        try {
+                            val deleted = BoardRecognizer.deleteUserTemplates(
+                                this@GameAccessibilityService, label
+                            )
+                            AiDiagnosticLog.add(
+                                "ПАМЯТЬ ОБУЧЕНИЯ: удаление класса без подтверждения label=" +
+                                    label + " result=" + deleted
+                            )
+                            renderSamples()
+                            Toast.makeText(
+                                this@GameAccessibilityService,
+                                if (deleted) "Образцы этого типа удалены" else "Образцы не найдены",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (error: Exception) {
+                            AiDiagnosticLog.add(
+                                "ОШИБКА удаления класса label=" + label + ": " +
+                                    error.javaClass.simpleName + ": " + error.message
+                            )
+                            Toast.makeText(
+                                this@GameAccessibilityService,
+                                "Ошибка удаления: " + (error.message ?: error.javaClass.simpleName),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 })
             }
         }
+        renderSamples()
         box.addView(scroll)
         box.addView(Button(this).apply {
             text = "Закрыть"

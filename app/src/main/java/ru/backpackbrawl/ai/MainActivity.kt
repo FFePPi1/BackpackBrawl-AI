@@ -157,7 +157,7 @@ class MainActivity : Activity() {
                 .show()
         }
         addButton(root, "СКОПИРОВАТЬ ПОЛНЫЙ ЛОГ") {
-            val fullLog = AiDiagnosticLog.snapshot()
+            val fullLog = AiDiagnosticLog.exportSnapshot(this)
             if (fullLog.isBlank()) toast("Журнал пуст")
             else {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -165,7 +165,7 @@ class MainActivity : Activity() {
                 toast("Полный лог скопирован: " + fullLog.lineSequence().count() + " строк")
             }
         }
-        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+        addButton(root, "ОТПРАВИТЬ ЛОГ В GITHUB") { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
         addButton(root, "ЖУРНАЛ ИИ — посмотреть / скопировать") { showAiJournal() }
         addButton(root, "Статус ИИ") {
             val captureRunning = ScreenCaptureService.instance != null
@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
         if (intent?.getBooleanExtra("upload_diagnostic_log", false) == true) {
             intent.removeExtra("upload_diagnostic_log")
-            window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+            window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
@@ -204,7 +204,7 @@ class MainActivity : Activity() {
             }
             if (intent.getBooleanExtra("upload_diagnostic_log", false)) {
                 intent.removeExtra("upload_diagnostic_log")
-                window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.snapshot()) }
+                window.decorView.post { GitHubLogUploader.uploadOrConfigure(this, AiDiagnosticLog.exportSnapshot(this)) }
             }
         }
     }

@@ -309,8 +309,8 @@ object BoardRecognizer {
         }.sortedBy { it.second }
         val best = ranked.firstOrNull() ?: return null
         val second = ranked.getOrNull(1)?.second ?: Float.MAX_VALUE
-        if (best.second > 0.34f || second - best.second < 0.045f) return null
-        return best.first to (1f - best.second / 0.34f).coerceIn(0f, 1f)
+        if (best.second > 0.48f || second - best.second < 0.06f) return null
+        return best.first to (1f - best.second / 0.48f).coerceIn(0f, 1f)
     }
 
     private fun matchUserVisualTemplate(templates: Map<Int, List<List<Float>>>, features: List<Float>, cellIndex: Int = -1): Pair<Int, Float>? {
@@ -1094,19 +1094,21 @@ object BoardRecognizer {
     private fun silhouetteMaskDistance(a: List<Float>, b: List<Float>): Float {
         if (a.size != 64 || b.size != 64) return Float.MAX_VALUE
         var best = Float.MAX_VALUE
+        // IoU is tolerant of a few antialiasing/sample-position changes while
+        // still distinguishing different silhouettes with similar black colors.
         for (shiftY in -1..1) for (shiftX in -1..1) {
-            var difference = 0f
-            var mass = 0f
+            var intersection = 0f
+            var union = 0f
             for (y in -1..8) for (x in -1..8) {
                 val av = if (x in 0..7 && y in 0..7) a[y * 8 + x] else 0f
                 val bx = x - shiftX
                 val by = y - shiftY
                 val bv = if (bx in 0..7 && by in 0..7) b[by * 8 + bx] else 0f
-                val delta = av - bv
-                difference += delta * delta
-                mass += maxOf(av, bv)
+                intersection += minOf(av, bv)
+                union += maxOf(av, bv)
             }
-            best = minOf(best, difference / maxOf(1f, mass / 16f))
+            val distance = if (union <= 0f) 1f else 1f - intersection / union
+            best = minOf(best, distance)
         }
         return best
     }

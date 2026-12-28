@@ -255,10 +255,18 @@ object BoardRecognizer {
         val key = "user_visual_templates_$label"
         val samples = (prefs.getString(key, "") ?: "").split("|").filter { it.isNotBlank() }.toMutableList()
         if (sampleIndex !in samples.indices) return false
-        samples.removeAt(sampleIndex)
-        // Outline samples are stored independently because older visual templates
-        // may predate silhouette masks; deleting one color sample must not shift mask indices.
-        prefs.edit().putString(key, samples.joinToString("|")).apply()
+        val removedSample = samples.removeAt(sampleIndex)
+        // A manual rat label is mirrored into rat_template_(label-1). Remove the
+        // exact same feature vector there too, otherwise "delete" leaves the rat
+        // active in the normal matcher and it can keep being recognized from memory.
+        val editor = prefs.edit().putString(key, samples.joinToString("|"))
+        if (label >= 1) {
+            val ratKey = "rat_template_${label - 1}"
+            val ratSamples = (prefs.getString(ratKey, "") ?: "").split("|").filter { it.isNotBlank() }
+            editor.putString(ratKey, ratSamples.filterNot { it == removedSample }.joinToString("|"))
+        }
+        // Outline samples are independent because older color samples may not have masks.
+        editor.apply()
         invalidateTemplateCache(prefs)
         return true
     }
@@ -266,8 +274,10 @@ object BoardRecognizer {
     fun deleteUserTemplates(context: Context, label: Int): Boolean {
         if (label !in 0..1000) return false
         val prefs = context.getSharedPreferences("brawl_ai", Context.MODE_PRIVATE)
-        prefs.edit().remove("user_visual_templates_$label")
-            .remove("user_visual_mask_templates_$label").apply()
+        val editor = prefs.edit().remove("user_visual_templates_$label")
+            .remove("user_visual_mask_templates_$label")
+        if (label >= 1) editor.remove("rat_template_${label - 1}")
+        editor.apply()
         invalidateTemplateCache(prefs)
         return true
     }

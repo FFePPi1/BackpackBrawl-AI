@@ -78,7 +78,7 @@ object MovePlanner {
         return bestPlan
     }
 
-    /** Spend an extra search ply only in critical states with at most one free cell. */
+    /** Keep the nearly-full-board search bounded so the planner always returns a move promptly. */
     internal fun searchDepthForEmptyCount(emptyCount: Int): Int = when {
         emptyCount <= 1 -> CRITICAL_DEPTH
         emptyCount <= 3 -> CROWD_DEPTH
@@ -286,7 +286,7 @@ object MovePlanner {
     private const val BASE_RAT_LEVEL = 0
     private const val NORMAL_DEPTH = 2
     private const val CROWD_DEPTH = 3
-    private const val CRITICAL_DEPTH = 4
+    private const val CRITICAL_DEPTH = 2
     private const val EMPTY_REWARD = 10_000.0
     private const val EMPTY_SQUARE_REWARD = 1_000.0
     private const val MERGE_REWARD = 4_000.0
